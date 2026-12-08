@@ -11,6 +11,96 @@ import {
 } from 'recharts';
 import { supabase, isConfigured } from './services/supabase';
 import { Toast, ToastType } from './components/Toast';
+import { LOGO_DATA_URL } from './services/logoData';
+
+// Polyfill seguro de ctx.roundRect para navegadores Chrome/Edge antiguos (PCs hospitalarios)
+if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
+  (CanvasRenderingContext2D.prototype as any).roundRect = function (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    radii?: number | number[]
+  ) {
+    let tl = 0, tr = 0, br = 0, bl = 0;
+    if (typeof radii === 'number') {
+      tl = tr = br = bl = Math.min(radii, w / 2, h / 2);
+    } else if (Array.isArray(radii)) {
+      if (radii.length === 1) {
+        tl = tr = br = bl = Math.min(radii[0], w / 2, h / 2);
+      } else if (radii.length === 2) {
+        tl = br = Math.min(radii[0], w / 2, h / 2);
+        tr = bl = Math.min(radii[1], w / 2, h / 2);
+      } else if (radii.length >= 4) {
+        tl = Math.min(radii[0], w / 2, h / 2);
+        tr = Math.min(radii[1], w / 2, h / 2);
+        br = Math.min(radii[2], w / 2, h / 2);
+        bl = Math.min(radii[3], w / 2, h / 2);
+      }
+    }
+    this.moveTo(x + tl, y);
+    this.lineTo(x + w - tr, y);
+    this.quadraticCurveTo(x + w, y, x + w, y + tr);
+    this.lineTo(x + w, y + h - br);
+    this.quadraticCurveTo(x + w, y + h, x + w - br, y + h);
+    this.lineTo(x + bl, y + h);
+    this.quadraticCurveTo(x, y + h, x, y + h - bl);
+    this.lineTo(x, y + tl);
+    this.quadraticCurveTo(x, y, x + tl, y);
+    this.closePath();
+    return this;
+  };
+}
+
+// Carga garantizada del logo institucional (incrustado en Base64) con timeout y protección anti-bloqueo
+const loadLogoForCanvas = (onReady: (img: HTMLImageElement | null) => void) => {
+  let done = false;
+  const finish = (img: HTMLImageElement | null) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    onReady(img);
+  };
+  const timer = setTimeout(() => finish(null), 1500);
+  const img = new Image();
+  img.onload = () => finish(img.naturalWidth > 0 ? img : null);
+  img.onerror = () => finish(null);
+  img.src = LOGO_DATA_URL;
+  if (img.complete && img.naturalWidth > 0) {
+    finish(img);
+  }
+};
+
+// Dibuja el logo circular en canvas con finally { ctx.restore() } para evitar fugas de ctx.clip()
+const drawCanvasLogoSafe = (
+  ctx: CanvasRenderingContext2D,
+  logoImg: HTMLImageElement | null,
+  cx: number,
+  cy: number,
+  radius: number,
+  withBorder = false
+) => {
+  ctx.save();
+  try {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+    if (withBorder) {
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.clip();
+    if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
+      ctx.drawImage(logoImg, cx - radius, cy - radius, radius * 2, radius * 2);
+    }
+  } catch (err) {
+    console.warn("Aviso al dibujar logo en canvas:", err);
+  } finally {
+    ctx.restore();
+  }
+};
 
 // Interfaces locales para robustez
 const PEG_SERVICES = ['Lactantes', 'II infancia', 'Cirugia', 'Timped', 'Uciped', 'Oncoped'] as const;
@@ -2988,9 +3078,11 @@ export default function App() {
     const totalHeight = currentY + footerHeight;
 
     const canvas = document.createElement('canvas');
-    const dpr = 2; // Alta resolución retina
-    canvas.width = width * dpr;
-    canvas.height = totalHeight * dpr;
+    // Resolución HD segura para PCs hospitalarios: limita dimensión máxima a 6000px para no exceder límite GPU (evita imagen en blanco)
+    const maxCanvasDim = 6000;
+    const dpr = Math.max(1, Math.min(2, maxCanvasDim / Math.max(width, totalHeight)));
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(totalHeight * dpr);
     if (typeof window !== 'undefined') (window as any).__lastCanvas = canvas;
 
     const ctx = canvas.getContext('2d');
@@ -3001,11 +3093,8 @@ export default function App() {
 
     ctx.scale(dpr, dpr);
 
-    // Cargar imagen del Logo
-    const logoImg = new Image();
-    logoImg.src = '/logo.png';
-
-    const renderCanvas = () => {
+    const renderCanvas = (logoImg: HTMLImageElement | null) => {
+      try {
       // Fondo Blanco
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, totalHeight);
@@ -3028,24 +3117,8 @@ export default function App() {
       const categoryLabel = selectedCategories.includes('Todos') ? 'Todos' : selectedCategories.join(', ');
       ctx.fillText("Reporte de disponibilidad institucional • Generado el " + currentDate + " • Categorías: " + categoryLabel, 94, isPublic ? 75 : 74);
 
-      // Dibujar Logo en el Banner Superior Izquierda en un círculo blanco
-      try {
-        ctx.save();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(52, isPublic ? 46 : 45, 32, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#c084fc'; // purple-400
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.clip(); // Cortar en círculo
-
-        // Dibujar logo
-        ctx.drawImage(logoImg, 20, isPublic ? 14 : 13, 64, 64);
-        ctx.restore();
-      } catch (err) {
-        console.error("Error al dibujar logo en canvas:", err);
-      }
+      // Dibujar Logo seguro (siempre ejecuta ctx.restore() para no recortar el resto de la tabla)
+      drawCanvasLogoSafe(ctx, logoImg, 52, isPublic ? 46 : 45, 32, true);
 
       // Badge decorativo de Reporte Oficial
       ctx.fillStyle = '#9333ea'; // purple-600
@@ -3375,24 +3448,30 @@ export default function App() {
       }
 
       canvas.toBlob(async (blob) => {
-        if (blob) {
+        if (blob && blob.size > 0) {
           try {
+            if (typeof ClipboardItem === 'undefined') {
+              triggerDownload();
+              return;
+            }
             const item = new ClipboardItem({ 'image/png': blob });
             await navigator.clipboard.write([item]);
-            showToast("¡Tabla copiada como imagen PNG! Listo para pegar en WhatsApp o correo.", "success");
+            showToast("¡Tabla copiada como imagen PNG! Listo para pegar en Word, WhatsApp o correo.", "success");
           } catch (err) {
-            console.error("Excepción en Clipboard API, iniciando descarga de emergencia:", err);
+            console.warn("Clipboard API bloqueada o sin permiso en este PC, descargando PNG automáticamente:", err);
             triggerDownload();
           }
+        } else {
+          triggerDownload();
         }
       }, 'image/png');
+      } catch (renderErr) {
+        console.error("Error inesperado renderizando imagen de stock:", renderErr);
+        showToast("Error al generar la imagen de stock.", "error");
+      }
     };
 
-    logoImg.onload = renderCanvas;
-    logoImg.onerror = () => {
-      console.log("No se pudo precargar el logo para el canvas, procediendo sin el logo...");
-      renderCanvas();
-    };
+    loadLogoForCanvas(renderCanvas);
   };
 
   // Dibujar Badge en Canvas Helper (Agrandado y Responsivo)
@@ -4769,8 +4848,7 @@ export default function App() {
     if (!ctx) return;
     ctx.scale(dpr, dpr);
 
-    const logoImg = new Image();
-    logoImg.src = '/logo.png';
+
 
     // Función para dibujar iconos vectoriales a código en el canvas
     const drawCategoryIcon = (ctx: CanvasRenderingContext2D, x: number, y: number, type: string) => {
@@ -4970,7 +5048,7 @@ export default function App() {
       });
     };
 
-    const renderCanvas = () => {
+    const renderCanvas = (logoImg: HTMLImageElement | null) => {
       // Fondo Blanco
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, totalHeight);
@@ -4994,17 +5072,8 @@ export default function App() {
         : "Informe consolidado de mermas y análisis de costos (Histórico completo)";
       ctx.fillText(periodSubtitle + " • Generado el " + currentDate + " • SEDILE CEFE", 94, 74);
 
-      // Logo
-      try {
-        ctx.save();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(52, 45, 32, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.clip();
-        ctx.drawImage(logoImg, 20, 13, 64, 64);
-        ctx.restore();
-      } catch (err) {}
+      // Logo seguro con ctx.restore() garantizado
+      drawCanvasLogoSafe(ctx, logoImg, 52, 45, 32, false);
 
       // Badge Confidencial
       ctx.fillStyle = '#9333ea';
@@ -5453,8 +5522,7 @@ export default function App() {
       }
     };
 
-    logoImg.onload = renderCanvas;
-    logoImg.onerror = renderCanvas;
+    loadLogoForCanvas(renderCanvas);
   };
 
 
@@ -5650,17 +5718,15 @@ export default function App() {
       const totalHeight = tableStartY + tableHeaderHeight + flatLots.length * rowHeight + 36 + footerHeight;
 
       const canvas = document.createElement('canvas');
-      const dpr = 2;
-      canvas.width = width * dpr;
-      canvas.height = totalHeight * dpr;
+      const maxCanvasDim = 6000;
+      const dpr = Math.max(1, Math.min(2, maxCanvasDim / Math.max(width, totalHeight)));
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(totalHeight * dpr);
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.scale(dpr, dpr);
 
-      const logoImg = new Image();
-      logoImg.src = '/logo.png';
-
-      const renderCanvas = () => {
+      const renderCanvas = (logoImg: HTMLImageElement | null) => {
         // Fondo
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, width, totalHeight);
@@ -5673,17 +5739,8 @@ export default function App() {
         ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, headerHeight);
 
-        // Logo circular
-        try {
-          ctx.save();
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(54, 55, 32, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.clip();
-          ctx.drawImage(logoImg, 22, 23, 64, 64);
-          ctx.restore();
-        } catch (err) {}
+        // Logo circular seguro
+        drawCanvasLogoSafe(ctx, logoImg, 54, 55, 32, false);
 
         // Título
         ctx.fillStyle = '#ffffff';
@@ -5840,8 +5897,7 @@ export default function App() {
         }
       };
 
-      logoImg.onload = renderCanvas;
-      logoImg.onerror = renderCanvas;
+      loadLogoForCanvas(renderCanvas);
     };
 
     return (
@@ -6461,13 +6517,9 @@ export default function App() {
               {/* Contenedor circular blanco premium estilo sello clínico */}
               <div className="relative bg-white p-1 rounded-full shadow-lg border-2 border-purple-300/50 flex items-center justify-center w-20 h-20 overflow-hidden transform hover:rotate-6 transition-all duration-300">
                 <img 
-                  src="/logo.png" 
+                  src={LOGO_DATA_URL} 
                   className="w-18 h-18 object-contain rounded-full" 
                   alt="Unidad de Nutrición SEDILE-CEFE" 
-                  onError={(e) => {
-                    // Fallback en caso de error de carga
-                    e.currentTarget.style.display = 'none';
-                  }}
                 />
               </div>
             </div>
