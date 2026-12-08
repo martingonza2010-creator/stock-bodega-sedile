@@ -93,6 +93,101 @@ export interface MermaRecord {
   created_at?: string;
 }
 
+export interface ExpiryBatch {
+  id: string;
+  fecha_vencimiento: string; // YYYY-MM-DD
+  cantidad: number;
+  ubicacion: 'SEDILE' | 'Bodega Leches' | 'Ambas';
+  lote?: string;
+  updated_at?: string;
+}
+
+const formatExpiryDateCL = (dateStr: string): string => {
+  if (!dateStr) return 'Sin fecha';
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${parts[2]}-${parts[1]}-${parts[0]}`;
+};
+
+const getExpiryStatus = (dateStr: string) => {
+  const parts = (dateStr || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) {
+    return {
+      level: 'ok' as 'critical' | 'warning' | 'ok',
+      days: 9999,
+      isExpired: false,
+      dot: '⚪',
+      label: 'Fecha inválida',
+      badgeClass: 'bg-slate-100 text-slate-600 border-slate-200',
+      hexBg: '#f1f5f9',
+      hexFg: '#475569'
+    };
+  }
+  const expDate = new Date(parts[0], parts[1] - 1, parts[2]);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const days = Math.round((expDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (days < 0) {
+    return {
+      level: 'critical' as const,
+      days,
+      isExpired: true,
+      dot: '🔴',
+      label: `VENCIDO hace ${Math.abs(days)} d`,
+      badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+      hexBg: '#ffe4e6',
+      hexFg: '#be123c'
+    };
+  }
+  if (days === 0) {
+    return {
+      level: 'critical' as const,
+      days: 0,
+      isExpired: true,
+      dot: '🔴',
+      label: 'VENCE HOY',
+      badgeClass: 'bg-rose-100 text-rose-800 border-rose-300',
+      hexBg: '#ffe4e6',
+      hexFg: '#be123c'
+    };
+  }
+  if (days < 30) {
+    return {
+      level: 'critical' as const,
+      days,
+      isExpired: false,
+      dot: '🔴',
+      label: `Vence en ${days} d`,
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      hexBg: '#fff1f2',
+      hexFg: '#e11d48'
+    };
+  }
+  if (days <= 90) {
+    return {
+      level: 'warning' as const,
+      days,
+      isExpired: false,
+      dot: '🟡',
+      label: `Vence en ${days} d`,
+      badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+      hexBg: '#fffbeb',
+      hexFg: '#b45309'
+    };
+  }
+  return {
+    level: 'ok' as const,
+    days,
+    isExpired: false,
+    dot: '🟢',
+    label: days >= 365 ? `Vigente (${Math.floor(days / 30)} m)` : `Vence en ${days} d`,
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    hexBg: '#ecfdf5',
+    hexFg: '#047857'
+  };
+};
+
 const CATEGORIES = ['Todos', 'Lácteos/Polvos', 'RTH (Enteral)', 'Espesantes/Módulos', 'Insumos', 'Suplementos Botellin'];
 
 const EXTRA_DATA_MAP: Record<string, { factor_empaque: string; area: string; stock_bodega_leches: number }> = {
@@ -706,7 +801,45 @@ export default function App() {
   const formCategories = allCategories.filter(cat => cat !== 'Todos');
   const [loading, setLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [viewMode, setViewMode] = useState<'table' | 'analytics' | 'workload'>('table');
+  const [viewMode, setViewMode] = useState<'table' | 'analytics' | 'vencimientos'>('table');
+
+  // --- Gestión de Fechas de Vencimiento (FEFO - Múltiples Lotes por Producto) ---
+  const [expiryBatchesByProduct, setExpiryBatchesByProduct] = useState<Record<string, ExpiryBatch[]>>(() => {
+    try {
+      const saved = localStorage.getItem('fechas_vencimiento_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return {};
+  });
+  const [expirySearch, setExpirySearch] = useState('');
+  const [expiryCategoryFilter, setExpiryCategoryFilter] = useState<string>('Nutricionales');
+  const [expiryStatusFilter, setExpiryStatusFilter] = useState<'all' | 'critical' | 'warning' | 'ok' | 'none'>('all');
+  const [expiryOnlyWithStock, setExpiryOnlyWithStock] = useState(false);
+  const [addingBatchForProductId, setAddingBatchForProductId] = useState<string | null>(null);
+  const [newBatchDraft, setNewBatchDraft] = useState<{
+    fecha_vencimiento: string;
+    cantidad: string;
+    ubicacion: 'SEDILE' | 'Bodega Leches' | 'Ambas';
+    lote: string;
+  }>({
+    fecha_vencimiento: '',
+    cantidad: '',
+    ubicacion: 'SEDILE',
+    lote: ''
+  });
+  const [editingBatchKey, setEditingBatchKey] = useState<{ productId: string; batchId: string } | null>(null);
+  const [editBatchDraft, setEditBatchDraft] = useState<{
+    fecha_vencimiento: string;
+    cantidad: string;
+    ubicacion: 'SEDILE' | 'Bodega Leches' | 'Ambas';
+    lote: string;
+  }>({
+    fecha_vencimiento: '',
+    cantidad: '',
+    ubicacion: 'SEDILE',
+    lote: ''
+  });
+  const cloudExpiryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const [plannerDays, setPlannerDays] = useState(30);
   const [showPinModal, setShowPinModal] = useState(false);
   const [pinInput, setPinInput] = useState('');
@@ -1302,6 +1435,116 @@ export default function App() {
     }
   };
 
+  // Sincronizar lotes de fechas de vencimiento con Supabase (config_sedile)
+  const fetchExpiryBatchesCloud = async () => {
+    if (!isConfigured) return;
+    try {
+      const { data, error } = await supabase
+        .from('config_sedile')
+        .select('value')
+        .eq('key', 'fechas_vencimiento_v1')
+        .maybeSingle();
+
+      if (!error && data?.value && typeof data.value === 'object') {
+        setExpiryBatchesByProduct(data.value);
+        try {
+          localStorage.setItem('fechas_vencimiento_v1', JSON.stringify(data.value));
+        } catch (e) {}
+      }
+    } catch (err) {
+      // Fallback silencioso a caché local
+    }
+  };
+
+  // Guardar fechas de vencimiento (local inmediato + debounce a Supabase sin bucles)
+  const persistExpiryBatches = (nextMap: Record<string, ExpiryBatch[]>) => {
+    setExpiryBatchesByProduct(nextMap);
+    try {
+      localStorage.setItem('fechas_vencimiento_v1', JSON.stringify(nextMap));
+    } catch (e) {}
+
+    if (isConfigured) {
+      if (cloudExpiryTimeoutRef.current) clearTimeout(cloudExpiryTimeoutRef.current);
+      cloudExpiryTimeoutRef.current = setTimeout(() => {
+        supabase
+          .from('config_sedile')
+          .upsert({ key: 'fechas_vencimiento_v1', value: nextMap, updated_at: new Date().toISOString() })
+          .then(({ error }) => {
+            if (error) console.warn("Aviso al sincronizar fechas_vencimiento_v1 en Supabase:", error.message);
+          });
+      }, 700);
+    }
+  };
+
+  const sortBatchesFEFO = (batches: ExpiryBatch[]): ExpiryBatch[] => {
+    return [...batches].sort((a, b) => (a.fecha_vencimiento || '9999-12-31').localeCompare(b.fecha_vencimiento || '9999-12-31'));
+  };
+
+  const handleAddExpiryBatch = (productId: string) => {
+    if (!newBatchDraft.fecha_vencimiento) {
+      showToast("Debe seleccionar una fecha de vencimiento", "error");
+      return;
+    }
+    const newBatch: ExpiryBatch = {
+      id: 'lot-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      fecha_vencimiento: newBatchDraft.fecha_vencimiento,
+      cantidad: Math.max(0, Number(newBatchDraft.cantidad) || 0),
+      ubicacion: newBatchDraft.ubicacion || 'SEDILE',
+      lote: newBatchDraft.lote.trim(),
+      updated_at: new Date().toISOString()
+    };
+    const existing = expiryBatchesByProduct[productId] || [];
+    const nextMap = {
+      ...expiryBatchesByProduct,
+      [productId]: sortBatchesFEFO([...existing, newBatch])
+    };
+    persistExpiryBatches(nextMap);
+    setAddingBatchForProductId(null);
+    setNewBatchDraft({ fecha_vencimiento: '', cantidad: '', ubicacion: 'SEDILE', lote: '' });
+    showToast("Lote y fecha de vencimiento guardados", "success");
+  };
+
+  const handleSaveEditExpiryBatch = (productId: string, batchId: string) => {
+    if (!editBatchDraft.fecha_vencimiento) {
+      showToast("La fecha de vencimiento es obligatoria", "error");
+      return;
+    }
+    const existing = expiryBatchesByProduct[productId] || [];
+    const updatedList = existing.map(b =>
+      b.id === batchId
+        ? {
+            ...b,
+            fecha_vencimiento: editBatchDraft.fecha_vencimiento,
+            cantidad: Math.max(0, Number(editBatchDraft.cantidad) || 0),
+            ubicacion: editBatchDraft.ubicacion || 'SEDILE',
+            lote: editBatchDraft.lote.trim(),
+            updated_at: new Date().toISOString()
+          }
+        : b
+    );
+    const nextMap = {
+      ...expiryBatchesByProduct,
+      [productId]: sortBatchesFEFO(updatedList)
+    };
+    persistExpiryBatches(nextMap);
+    setEditingBatchKey(null);
+    showToast("Lote actualizado correctamente", "success");
+  };
+
+  const handleDeleteExpiryBatch = (productId: string, batchId: string) => {
+    const existing = expiryBatchesByProduct[productId] || [];
+    const filtered = existing.filter(b => b.id !== batchId);
+    const nextMap = { ...expiryBatchesByProduct };
+    if (filtered.length === 0) {
+      delete nextMap[productId];
+    } else {
+      nextMap[productId] = sortBatchesFEFO(filtered);
+    }
+    persistExpiryBatches(nextMap);
+    if (editingBatchKey?.batchId === batchId) setEditingBatchKey(null);
+    showToast("Lote eliminado (agotado / retirado)", "success");
+  };
+
   // Guardar en localStorage y en Supabase con debounce y control de eco
   useEffect(() => {
     localStorage.setItem('formula_pricings_v2', JSON.stringify(formulaPricings));
@@ -1474,10 +1717,10 @@ export default function App() {
   useEffect(() => {
     fetchStockData();
     fetchHistory();
-    fetchWorkloadRecords();
     fetchMermasRecords();
     fetchPegDeliveries();
     fetchFormulaPricingsCloud();
+    fetchExpiryBatchesCloud();
     checkAdminSession();
     
     // Configurar suscripción Supabase Realtime si está configurado (con debounce anti-saturación de Disk I/O)
@@ -1490,13 +1733,6 @@ export default function App() {
           { event: '*', schema: 'public', table: 'stock_sedile' },
           (payload) => {
             debounceRealtime('stock', () => fetchStockData(false), 500);
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'carga_laboral_sedile' },
-          (payload) => {
-            debounceRealtime('carga', () => fetchWorkloadRecords(false), 500);
           }
         )
         .on(
@@ -1516,8 +1752,14 @@ export default function App() {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'config_sedile' },
-          (payload) => {
-            debounceRealtime('config', () => fetchFormulaPricingsCloud(), 800);
+          (payload: any) => {
+            const changedKey = payload?.new?.key || payload?.old?.key;
+            if (!changedKey || changedKey === 'formula_pricings_v2') {
+              debounceRealtime('config_pricing', () => fetchFormulaPricingsCloud(), 800);
+            }
+            if (!changedKey || changedKey === 'fechas_vencimiento_v1') {
+              debounceRealtime('config_expiry', () => fetchExpiryBatchesCloud(), 800);
+            }
           }
         )
         .subscribe();
@@ -1681,6 +1923,7 @@ export default function App() {
   // Cierre de Sesión
   const handleLogout = () => {
     setIsAdmin(false);
+    setViewMode('table');
     localStorage.removeItem('stock_sedile_admin');
     showToast("Sesión cerrada. Modo público reactivado", "success");
     setEditingId(null);
@@ -5215,940 +5458,971 @@ export default function App() {
   };
 
 
-  const renderWorkloadView = () => {
-    // --- NORMALIZACIÓN DE REGISTROS DE BITÁCORA (Soporte Fallback JSON y Compatibilidad) ---
-    const normalizedRecords: WorkloadRecord[] = workloadRecords.map(r => {
-      // Si ya tiene columnas nativas pobladas, es consolidado nativo
-      if (r.is_consolidado && r.dotacion_teorica !== undefined) return r;
-      
-      // Si tiene JSON embebido de compatibilidad en observaciones
-      if (r.observaciones && r.observaciones.includes('[COMPATIBILITY_JSON:')) {
-        try {
-          const startMarker = '[COMPATIBILITY_JSON:';
-          const startIdx = r.observaciones.indexOf(startMarker);
-          const endIdx = r.observaciones.indexOf(']', startIdx);
-          if (startIdx !== -1 && endIdx !== -1) {
-            const jsonStr = r.observaciones.substring(startIdx + startMarker.length, endIdx);
-            const backupData = JSON.parse(jsonStr);
-            const cleanObs = r.observaciones.substring(endIdx + 1).trim();
-            return {
-              ...r,
-              is_consolidado: true,
-              dotacion_teorica: backupData.dotacion_teorica || 10,
-              dotacion_real: backupData.dotacion_real || 10,
-              motivos_ausencia: backupData.motivos_ausencia || [],
-              litros_lacteos: backupData.litros_lacteos || 0,
-              litros_enterales: backupData.litros_enterales || 0,
-              pacientes_atendidos: backupData.pacientes_atendidos || 0,
-              productos_entregados: backupData.productos_entregados || 0,
-              incidentes_detectados: backupData.incidentes_detectados || [],
-              observaciones: cleanObs
-            };
-          }
-        } catch (e) {
-          console.error("Error al parsear JSON de compatibilidad:", e);
-        }
-      }
-      
-      // Si es un registro antiguo detallado por lote, simular compatibilidad
-      if (r.categoria === 'Envasado / Preparación de Fórmulas') {
-        return {
-          ...r,
-          is_consolidado: false,
-          dotacion_teorica: 10,
-          dotacion_real: 10,
-          motivos_ausencia: [],
-          litros_lacteos: (() => {
-            const parsed = parseMermaRecord(r);
-            return (parsed.isLiquid && parsed.baseSection !== 'Enterales') ? (r.cantidad / 1000) : 0;
-          })(),
-          litros_enterales: (() => {
-            const parsed = parseMermaRecord(r);
-            return (parsed.isLiquid && parsed.baseSection === 'Enterales') ? (r.cantidad / 1000) : 0;
-          })(),
-          pacientes_atendidos: r.cantidad > 0 ? 1 : 0,
-          productos_entregados: r.cantidad,
-          incidentes_detectados: r.observaciones ? [r.observaciones] : []
-        };
-      }
+  const renderVencimientosView = () => {
+    const activeItems = items.filter(item => !item.oculto);
 
-      return r;
-    });
-
-    const consolidated = normalizedRecords.filter(r => r.is_consolidado);
-    const hasConsolidatedData = consolidated.length > 0;
-
-    // --- PROCESAMIENTO DE KPIs (Datos Reales vs Fallback de Muestra) ---
-    let totalLitersLacteos = 0;
-    let totalLitersEnterales = 0;
-    let totalPacientes = 0;
-    let totalProductos = 0;
-    let avgRealStaff = 10;
-    let avgOverload = 1.0;
-    let deficitShiftsCount = 0;
-
-    if (hasConsolidatedData) {
-      let staffSum = 0;
-      let overloadSum = 0;
-      consolidated.forEach(r => {
-        totalLitersLacteos += r.litros_lacteos || 0;
-        totalLitersEnterales += r.litros_enterales || 0;
-        totalPacientes += r.pacientes_atendidos || 0;
-        totalProductos += r.productos_entregados || 0;
-        
-        const real = r.dotacion_real || 10;
-        const teorica = r.dotacion_teorica || 10;
-        staffSum += real;
-        overloadSum += real > 0 ? (teorica / real) : 1;
-        if (real < teorica) {
-          deficitShiftsCount++;
-        }
-      });
-      avgRealStaff = Math.round((staffSum / consolidated.length) * 10) / 10;
-      avgOverload = Math.round((overloadSum / consolidated.length) * 100) / 100;
-    } else {
-      // Fallback a los datos de la muestra del estudio
-      totalLitersLacteos = 17.85;
-      totalLitersEnterales = 11.2;
-      totalPacientes = 170; // 123 + 47
-      totalProductos = 191; // 130 + 61
-      avgRealStaff = 7.5; // simula ausentismo
-      avgOverload = 1.33; // simula sobrecarga
-      deficitShiftsCount = 3;
-    }
-
-    // --- DATOS PARA GRÁFICOS (Recharts) ---
-    
-    // Gráfico 1: Dotación Real vs Teórica
-    const dotacionChartData = hasConsolidatedData 
-      ? consolidated.slice(0, 10).reverse().map(r => ({
-          name: r.fecha.substring(8, 10) + '/' + r.fecha.substring(5, 7) + ' ' + r.turno,
-          'Dotación Real': r.dotacion_real || 10,
-          'Dotación Teórica': r.dotacion_teorica || 10,
-          overload: r.dotacion_real && r.dotacion_real > 0 ? (r.dotacion_teorica || 10) / r.dotacion_real : 1
-        }))
-      : [
-          { name: '15/06 Día', 'Dotación Real': 10, 'Dotación Teórica': 10 },
-          { name: '16/06 Día', 'Dotación Real': 7, 'Dotación Teórica': 10 },
-          { name: '17/06 Noche', 'Dotación Real': 8, 'Dotación Teórica': 10 },
-          { name: '18/06 Día', 'Dotación Real': 10, 'Dotación Teórica': 10 },
-          { name: '19/06 Día', 'Dotación Real': 7, 'Dotación Teórica': 10 },
-          { name: '20/06 Noche', 'Dotación Real': 8, 'Dotación Teórica': 10 }
-        ];
-
-    // Gráfico 2: Producción de Litros
-    const litrosChartData = hasConsolidatedData
-      ? consolidated.slice(0, 10).reverse().map(r => ({
-          name: r.fecha.substring(8, 10) + '/' + r.fecha.substring(5, 7) + ' ' + r.turno,
-          'Lácteos (L)': r.litros_lacteos || 0,
-          'Enterales (L)': r.litros_enterales || 0
-        }))
-      : [
-          { name: '15/06 Día', 'Lácteos (L)': 15.2, 'Enterales (L)': 8.5 },
-          { name: '16/06 Día', 'Lácteos (L)': 17.8, 'Enterales (L)': 11.2 },
-          { name: '17/06 Noche', 'Lácteos (L)': 12.0, 'Enterales (L)': 9.0 },
-          { name: '18/06 Día', 'Lácteos (L)': 18.5, 'Enterales (L)': 10.5 },
-          { name: '19/06 Día', 'Lácteos (L)': 17.85, 'Enterales (L)': 11.2 },
-          { name: '20/06 Noche', 'Lácteos (L)': 14.2, 'Enterales (L)': 8.0 }
-        ];
-
-    // Gráfico 3: Carga Logística (Pacientes y Productos)
-    const logisticaChartData = hasConsolidatedData
-      ? consolidated.slice(0, 10).reverse().map(r => ({
-          name: r.fecha.substring(8, 10) + '/' + r.fecha.substring(5, 7) + ' ' + r.turno,
-          'Pacientes Atendidos': r.pacientes_atendidos || 0,
-          'Productos Entregados': r.productos_entregados || 0
-        }))
-      : [
-          { name: '15/06 Día', 'Pacientes Atendidos': 140, 'Productos Entregados': 160 },
-          { name: '16/06 Día', 'Pacientes Atendidos': 155, 'Productos Entregados': 180 },
-          { name: '17/06 Noche', 'Pacientes Atendidos': 130, 'Productos Entregados': 145 },
-          { name: '18/06 Día', 'Pacientes Atendidos': 168, 'Productos Entregados': 195 },
-          { name: '19/06 Día', 'Pacientes Atendidos': 170, 'Productos Entregados': 191 },
-          { name: '20/06 Noche', 'Pacientes Atendidos': 138, 'Productos Entregados': 152 }
-        ];
-
-    // Gráfico 4: Frecuencia de Incidentes
-    const incidentCounts: Record<string, number> = {
-      'Altas no informadas en sala': 0,
-      'Cambios de habitación sin aviso': 0,
-      'Pedidos de Urgencia ("Fuera de hora")': 0,
-      'Falta de apoyo y demoras externas': 0
-    };
-
-    if (hasConsolidatedData) {
-      consolidated.forEach(r => {
-        if (r.incidentes_detectados) {
-          r.incidentes_detectados.forEach(inc => {
-            if (incidentCounts[inc] !== undefined) {
-              incidentCounts[inc]++;
-            }
-          });
-        }
-      });
-    } else {
-      // Datos fijos de frecuencia del ausentismo/estudio
-      incidentCounts['Altas no informadas en sala'] = 4;
-      incidentCounts['Cambios de habitación sin aviso'] = 3;
-      incidentCounts['Pedidos de Urgencia ("Fuera de hora")'] = 5;
-      incidentCounts['Falta de apoyo y demoras externas'] = 2;
-    }
-
-    const totalShifts = hasConsolidatedData ? consolidated.length : 6;
-    const incidentesChartData = Object.keys(incidentCounts).map(key => ({
-      name: key,
-      'Frecuencia (%)': Math.round((incidentCounts[key] / totalShifts) * 100)
-    }));
-
-    const fixedInvisibleData = [
-      { name: 'Lavado y desconche', value: 24.5, range: '22-27 min', color: '#8b5cf6' },
-      { name: 'Registros manuales', value: 26.0, range: '19-33 min', color: '#ec4899' },
-      { name: 'Ida a bodega', value: 26.0, range: '26 min', color: '#3b82f6' },
-      { name: 'Lavandería (sabanillas)', value: 31.0, range: '31 min', color: '#10b981' },
-      { name: 'Esterilización agua', value: 15.0, range: '15 min', color: '#f59e0b' }
+    // Categorías dinámicas para pestañas
+    const expiryCategories = [
+      { key: 'Nutricionales', label: 'Nutricionales (SEDILE + RTH)' },
+      { key: 'Lácteos/Polvos', label: 'Lácteos/Polvos' },
+      { key: 'RTH (Enteral)', label: 'RTH (Enteral)' },
+      { key: 'Espesantes/Módulos', label: 'Espesantes/Módulos' },
+      { key: 'Suplementos Botellin', label: 'Suplementos Botellín' },
+      { key: 'Insumos', label: 'Insumos' },
+      { key: 'Todos', label: 'Todos los productos' }
     ];
 
-    const totalInvisibleMins = fixedInvisibleData.reduce((sum, item) => sum + item.value, 0);
+    // Base filtrada por categoría (por defecto excluye Insumos en "Nutricionales")
+    const categoryFilteredItems = activeItems.filter(item => {
+      if (expiryCategoryFilter === 'Todos') return true;
+      if (expiryCategoryFilter === 'Nutricionales') {
+        return (item.categoria || '').toLowerCase() !== 'insumos';
+      }
+      return item.categoria === expiryCategoryFilter;
+    });
 
-    // Ausencia helper
-    const handleAusenciaCheckboxChange = (motivo: string, checked: boolean) => {
-      const current = newWorkload.motivos_ausencia || [];
-      const updated = checked 
-        ? [...current, motivo]
-        : current.filter(m => m !== motivo);
-      setNewWorkload(prev => ({ ...prev, motivos_ausencia: updated }));
+    // Preparar filas enriquecidas con lotes FEFO y estado más urgente
+    const enrichedRows = categoryFilteredItems.map(item => {
+      const batches = sortBatchesFEFO(expiryBatchesByProduct[item.id] || []);
+      const earliestStatus = batches.length > 0 ? getExpiryStatus(batches[0].fecha_vencimiento) : null;
+      return { item, batches, earliestStatus };
+    });
+
+    // Resumen KPI basado en la categoría seleccionada
+    const expirySummary = {
+      criticalProducts: 0,
+      criticalBatches: 0,
+      warningProducts: 0,
+      warningBatches: 0,
+      okProducts: 0,
+      okBatches: 0,
+      noDateProducts: 0
     };
 
-    // Incident helper
-    const handleIncidenteCheckboxChange = (incidente: string, checked: boolean) => {
-      const current = newWorkload.incidentes_detectados || [];
-      const updated = checked
-        ? [...current, incidente]
-        : current.filter(i => i !== incidente);
-      setNewWorkload(prev => ({ ...prev, incidentes_detectados: updated }));
+    enrichedRows.forEach(({ batches, earliestStatus }) => {
+      if (!earliestStatus) {
+        expirySummary.noDateProducts += 1;
+      } else if (earliestStatus.level === 'critical') {
+        expirySummary.criticalProducts += 1;
+      } else if (earliestStatus.level === 'warning') {
+        expirySummary.warningProducts += 1;
+      } else {
+        expirySummary.okProducts += 1;
+      }
+
+      batches.forEach(b => {
+        const st = getExpiryStatus(b.fecha_vencimiento);
+        if (st.level === 'critical') expirySummary.criticalBatches += 1;
+        else if (st.level === 'warning') expirySummary.warningBatches += 1;
+        else expirySummary.okBatches += 1;
+      });
+    });
+
+    // Aplicar buscador, stock > 0 y filtro KPI
+    const q = expirySearch.trim().toLowerCase();
+    const filteredExpiryRows = enrichedRows
+      .filter(({ item, batches, earliestStatus }) => {
+        if (expiryOnlyWithStock && (item.stock_total || 0) <= 0) return false;
+
+        if (expiryStatusFilter === 'none' && earliestStatus !== null) return false;
+        if (expiryStatusFilter === 'critical' && earliestStatus?.level !== 'critical') return false;
+        if (expiryStatusFilter === 'warning' && earliestStatus?.level !== 'warning') return false;
+        if (expiryStatusFilter === 'ok' && earliestStatus?.level !== 'ok') return false;
+
+        if (q) {
+          const matchName = (item.nombre || '').toLowerCase().includes(q);
+          const matchCode = (item.codigo || '').toLowerCase().includes(q);
+          const matchUnit = (item.unidad || '').toLowerCase().includes(q);
+          const matchCat = (item.categoria || '').toLowerCase().includes(q);
+          const matchLot = batches.some(b =>
+            (b.lote || '').toLowerCase().includes(q) ||
+            (b.ubicacion || '').toLowerCase().includes(q) ||
+            formatExpiryDateCL(b.fecha_vencimiento).includes(q)
+          );
+          if (!matchName && !matchCode && !matchUnit && !matchCat && !matchLot) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        // Primero productos con fecha (del más urgente al más lejano), luego sin fecha ordenados alfabéticamente
+        if (a.earliestStatus && !b.earliestStatus) return -1;
+        if (!a.earliestStatus && b.earliestStatus) return 1;
+        if (a.earliestStatus && b.earliestStatus) {
+          if (a.earliestStatus.days !== b.earliestStatus.days) {
+            return a.earliestStatus.days - b.earliestStatus.days;
+          }
+        }
+        return a.item.nombre.localeCompare(b.item.nombre);
+      });
+
+    // Exportar a Excel (TSV al portapapeles)
+    const copyVencimientosToExcel = () => {
+      const flatLots: {
+        nombre: string;
+        categoria: string;
+        unidad: string;
+        fecha: string;
+        days: number;
+        estado: string;
+        cantidad: number;
+        ubicacion: string;
+        lote: string;
+      }[] = [];
+
+      filteredExpiryRows.forEach(({ item, batches }) => {
+        batches.forEach(b => {
+          const st = getExpiryStatus(b.fecha_vencimiento);
+          flatLots.push({
+            nombre: item.nombre,
+            categoria: item.categoria,
+            unidad: item.unidad || '',
+            fecha: formatExpiryDateCL(b.fecha_vencimiento),
+            days: st.days,
+            estado: st.level === 'critical' ? 'CRÍTICO (<30d / Vencido)' : st.level === 'warning' ? 'POR VENCER (30-90d)' : 'VIGENTE (>90d)',
+            cantidad: b.cantidad || 0,
+            ubicacion: b.ubicacion,
+            lote: b.lote || '-'
+          });
+        });
+      });
+
+      if (flatLots.length === 0) {
+        showToast("No hay lotes con fechas registradas en esta vista para copiar.", "error");
+        return;
+      }
+
+      flatLots.sort((a, b) => a.days - b.days);
+
+      let tsv = "Producto\tCategoría\tUnidad\tFecha Vencimiento\tDías Restantes\tEstado\tCantidad\tUbicación\tN° Lote\n";
+      flatLots.forEach(row => {
+        tsv += `${row.nombre}\t${row.categoria}\t${row.unidad}\t${row.fecha}\t${row.days}\t${row.estado}\t${row.cantidad}\t${row.ubicacion}\t${row.lote}\n`;
+      });
+
+      navigator.clipboard.writeText(tsv)
+        .then(() => showToast(`¡${flatLots.length} lotes copiados en formato Excel!`, "success"))
+        .catch(() => showToast("Error al copiar al portapapeles", "error"));
+    };
+
+    // Exportar Reporte Visual en Imagen PNG (Ultra HD)
+    const exportVencimientosAsImage = () => {
+      const flatLots: {
+        nombre: string;
+        unidad: string;
+        categoria: string;
+        fecha: string;
+        status: ReturnType<typeof getExpiryStatus>;
+        cantidad: number;
+        ubicacion: string;
+        lote: string;
+      }[] = [];
+
+      filteredExpiryRows.forEach(({ item, batches }) => {
+        batches.forEach(b => {
+          flatLots.push({
+            nombre: item.nombre,
+            unidad: item.unidad || '',
+            categoria: item.categoria,
+            fecha: b.fecha_vencimiento,
+            status: getExpiryStatus(b.fecha_vencimiento),
+            cantidad: b.cantidad || 0,
+            ubicacion: b.ubicacion,
+            lote: b.lote || '-'
+          });
+        });
+      });
+
+      if (flatLots.length === 0) {
+        showToast("No hay lotes con fechas registradas en esta vista para exportar.", "error");
+        return;
+      }
+
+      flatLots.sort((a, b) => a.status.days - b.status.days);
+      showToast("Generando reporte visual de vencimientos...", "success");
+
+      const width = 1800;
+      const headerHeight = 110;
+      const kpiHeight = 115;
+      const tableHeaderHeight = 46;
+      const rowHeight = 44;
+      const footerHeight = 54;
+      const paddingX = 40;
+      const tableStartY = headerHeight + kpiHeight + 24;
+      const totalHeight = tableStartY + tableHeaderHeight + flatLots.length * rowHeight + 36 + footerHeight;
+
+      const canvas = document.createElement('canvas');
+      const dpr = 2;
+      canvas.width = width * dpr;
+      canvas.height = totalHeight * dpr;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.scale(dpr, dpr);
+
+      const logoImg = new Image();
+      logoImg.src = '/logo.png';
+
+      const renderCanvas = () => {
+        // Fondo
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, totalHeight);
+
+        // Banner superior
+        const grad = ctx.createLinearGradient(0, 0, width, 0);
+        grad.addColorStop(0, '#0f172a');
+        grad.addColorStop(0.55, '#581c87');
+        grad.addColorStop(1, '#312e81');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, headerHeight);
+
+        // Logo circular
+        try {
+          ctx.save();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(54, 55, 32, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.clip();
+          ctx.drawImage(logoImg, 22, 23, 64, 64);
+          ctx.restore();
+        } catch (err) {}
+
+        // Título
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('GESTIÓN DE FECHAS DE VENCIMIENTO (CONTROL FEFO)', 104, 52);
+
+        ctx.fillStyle = '#e9d5ff';
+        ctx.font = '500 15px system-ui, -apple-system, sans-serif';
+        const nowStr = new Date().toLocaleString('es-CL');
+        ctx.fillText(`SEDILE-CEFE • Hospital Regional de Antofagasta • Generado el ${nowStr} • Total: ${flatLots.length} lote(s)`, 104, 80);
+
+        // KPI Cards
+        const kpiY = headerHeight + 18;
+        const cardW = (width - paddingX * 2 - 48) / 4;
+        const kpiCards = [
+          { label: 'CRÍTICO (< 30 DÍAS / VENCIDO)', val: `${expirySummary.criticalBatches} lotes`, sub: `${expirySummary.criticalProducts} producto(s)`, bg: '#fff1f2', border: '#fecdd3', fg: '#be123c' },
+          { label: 'POR VENCER (30 A 90 DÍAS)', val: `${expirySummary.warningBatches} lotes`, sub: `${expirySummary.warningProducts} producto(s)`, bg: '#fffbeb', border: '#fde68a', fg: '#b45309' },
+          { label: 'VIGENTES (> 90 DÍAS)', val: `${expirySummary.okBatches} lotes`, sub: `${expirySummary.okProducts} producto(s)`, bg: '#ecfdf5', border: '#a7f3d0', fg: '#047857' },
+          { label: 'PRODUCTOS SIN FECHA', val: `${expirySummary.noDateProducts} prod.`, sub: 'Pendientes de registro', bg: '#f8fafc', border: '#cbd5e1', fg: '#475569' }
+        ];
+
+        kpiCards.forEach((c, i) => {
+          const x = paddingX + i * (cardW + 16);
+          ctx.fillStyle = c.bg;
+          ctx.beginPath();
+          ctx.roundRect(x, kpiY, cardW, 92, 14);
+          ctx.fill();
+          ctx.strokeStyle = c.border;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          ctx.fillStyle = '#64748b';
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(c.label, x + 18, kpiY + 26);
+
+          ctx.fillStyle = c.fg;
+          ctx.font = 'bold 28px system-ui, sans-serif';
+          ctx.fillText(c.val, x + 18, kpiY + 60);
+
+          ctx.fillStyle = '#64748b';
+          ctx.font = '500 12px system-ui, sans-serif';
+          ctx.fillText(c.sub, x + 18, kpiY + 80);
+        });
+
+        // Cabecera Tabla
+        const cols = [
+          { label: 'PRODUCTO', x: paddingX + 16, w: 430 },
+          { label: 'CATEGORÍA', x: paddingX + 455, w: 190 },
+          { label: 'VENCIMIENTO', x: paddingX + 660, w: 165 },
+          { label: 'ESTADO FEFO', x: paddingX + 835, w: 260 },
+          { label: 'CANTIDAD', x: paddingX + 1110, w: 130 },
+          { label: 'UBICACIÓN', x: paddingX + 1255, w: 200 },
+          { label: 'N° LOTE', x: paddingX + 1470, w: 230 }
+        ];
+
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.roundRect(paddingX, tableStartY, width - paddingX * 2, tableHeaderHeight, [10, 10, 0, 0]);
+        ctx.fill();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = 'bold 12px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        cols.forEach(col => {
+          ctx.fillText(col.label, col.x, tableStartY + tableHeaderHeight / 2);
+        });
+
+        // Filas
+        flatLots.forEach((row, idx) => {
+          const y = tableStartY + tableHeaderHeight + idx * rowHeight;
+          ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+          ctx.fillRect(paddingX, y, width - paddingX * 2, rowHeight);
+
+          ctx.strokeStyle = '#e2e8f0';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(paddingX, y + rowHeight);
+          ctx.lineTo(width - paddingX, y + rowHeight);
+          ctx.stroke();
+
+          const midY = y + rowHeight / 2;
+
+          // Producto + unidad
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 13px system-ui, sans-serif';
+          const nameTxt = row.nombre.length > 36 ? row.nombre.slice(0, 35) + '…' : row.nombre;
+          ctx.fillText(nameTxt, cols[0].x, midY - 7);
+          ctx.fillStyle = '#64748b';
+          ctx.font = '500 11px system-ui, sans-serif';
+          ctx.fillText(row.unidad, cols[0].x, midY + 9);
+
+          // Categoría
+          ctx.fillStyle = row.categoria.includes('RTH') ? '#4338ca' : '#475569';
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(row.categoria, cols[1].x, midY);
+
+          // Fecha vencimiento
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 13px monospace';
+          ctx.fillText(formatExpiryDateCL(row.fecha), cols[2].x, midY);
+
+          // Pill Estado
+          ctx.fillStyle = row.status.hexBg;
+          ctx.beginPath();
+          ctx.roundRect(cols[3].x, midY - 12, 225, 24, 6);
+          ctx.fill();
+          ctx.fillStyle = row.status.hexFg;
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(`${row.status.dot} ${row.status.label}`, cols[3].x + 10, midY);
+
+          // Cantidad
+          ctx.fillStyle = '#1e293b';
+          ctx.font = 'bold 13px monospace';
+          ctx.fillText(row.cantidad > 0 ? `${row.cantidad} uds.` : '-', cols[4].x, midY);
+
+          // Ubicación
+          ctx.fillStyle = '#334155';
+          ctx.font = 'bold 12px system-ui, sans-serif';
+          ctx.fillText(row.ubicacion, cols[5].x, midY);
+
+          // N° Lote
+          ctx.fillStyle = '#475569';
+          ctx.font = '600 12px monospace';
+          ctx.fillText(row.lote, cols[6].x, midY);
+        });
+
+        // Footer
+        const footerY = totalHeight - footerHeight;
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(0, footerY, width, footerHeight);
+        ctx.fillStyle = '#475569';
+        ctx.font = 'italic 13px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('CONTROL DE VENCIMIENTOS FEFO • Priorizar despacho de lotes más próximos a vencer.', paddingX, footerY + footerHeight / 2);
+        ctx.textAlign = 'right';
+        ctx.fillText('Unidad de Nutrición • SEDILE-CEFE • Hospital Regional de Antofagasta', width - paddingX, footerY + footerHeight / 2);
+
+        try {
+          const dataUrl = canvas.toDataURL('image/png');
+          const link = document.createElement('a');
+          link.href = dataUrl;
+          const dateStr = new Date().toLocaleDateString('es-CL').replace(/\//g, '-');
+          link.download = `Reporte_Vencimientos_SEDILE_${dateStr}.png`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          showToast("¡Reporte de vencimientos descargado en imagen PNG!", "success");
+        } catch (err) {
+          showToast("Error al exportar reporte en imagen", "error");
+        }
+      };
+
+      logoImg.onload = renderCanvas;
+      logoImg.onerror = renderCanvas;
     };
 
     return (
-      <div className="flex flex-col gap-6 animate-fade-in">
-        
-        {/* --- BANNER DE BIENVENIDA EMPÁTICO --- */}
-        <div className="bg-gradient-to-r from-purple-800 via-indigo-900 to-slate-900 text-white rounded-2xl p-6 border border-purple-800/30 shadow-md relative overflow-hidden">
-          <div className="absolute inset-0 opacity-10 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none"></div>
-          <div className="relative z-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="flex flex-col gap-5 animate-fade-in">
+        {/* --- VISTA GESTIÓN DE FECHAS DE VENCIMIENTO (FEFO) --- */}
+        {/* Cabecera Principal */}
+        <div className="bg-gradient-to-r from-slate-900 via-purple-950 to-indigo-950 text-white rounded-3xl p-5 sm:p-6 shadow-xl border border-purple-800/40 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0 shadow-inner">
+              <Calendar className="w-6 h-6 text-purple-300" />
+            </div>
             <div>
-              <div className="bg-purple-500/20 text-purple-300 text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full border border-purple-500/30 inline-flex items-center gap-1.5 mb-2">
-                <Clock className="w-3 h-3 text-purple-400" />
-                Estudio Operativo de Carga Laboral y Ausentismo
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg sm:text-xl font-black tracking-tight">
+                  Gestión de Fechas de Vencimiento
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full bg-purple-500/25 border border-purple-400/30 text-purple-200 text-[10px] font-black uppercase tracking-wider">
+                  Control FEFO
+                </span>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black tracking-tight flex items-center gap-2">
-                Carga Laboral y Operatividad SEDILE/CEFE
-              </h2>
-              <p className="text-xs text-purple-100/90 mt-1.5 max-w-3xl font-bold leading-relaxed italic font-medium">
-                "Visibilizar el gran esfuerzo logístico, de preparación y el trabajo silencioso que realiza el equipo de SEDILE/CEFE diariamente para asegurar la nutrición de los pacientes"
+              <p className="text-xs sm:text-sm text-slate-300 font-medium mt-0.5">
+                Control de múltiples lotes y fechas para fórmulas SEDILE, RTH y suplementos • Orden automático: primero en vencer, primero en salir
               </p>
             </div>
+          </div>
+
+          {/* Botones de Exportación */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
-              onClick={copyWorkloadToClipboard}
-              disabled={workloadRecords.length === 0}
-              className="flex items-center gap-1.5 px-4.5 py-2.5 bg-white text-indigo-950 hover:bg-purple-50 disabled:bg-purple-800/40 disabled:text-purple-300 text-xs font-bold rounded-xl transition-all shadow-md active:scale-95 shrink-0"
+              type="button"
+              onClick={copyVencimientosToExcel}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold rounded-xl transition-all active:scale-95 cursor-pointer"
+              title="Copiar listado de lotes y fechas de vencimiento en formato Excel"
             >
-              <Copy className="w-3.5 h-3.5 text-purple-600" />
-              <span>Copiar Bitácora (Excel)</span>
+              <Clipboard className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Copiar Excel</span>
+            </button>
+            <button
+              type="button"
+              onClick={exportVencimientosAsImage}
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-600 hover:bg-purple-500 border border-purple-400/40 text-white text-xs font-bold rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+              title="Descargar reporte visual de vencimientos en imagen PNG"
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-purple-100" />
+              <span>Reporte Imagen (PNG)</span>
             </button>
           </div>
         </div>
 
-        {/* Badge de Fallback */}
-        {!hasConsolidatedData && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-800 font-bold flex items-center justify-between shadow-sm animate-pulse">
-            <span>⚠️ Mostrando datos de simulación basados en muestras. ¡Ingresa resúmenes de turnos abajo para ver estadísticas reales!</span>
-            {!isConfigured && <span className="bg-amber-100 text-amber-900 px-2 py-0.5 rounded text-[10px]">Modo Local / Demo</span>}
-          </div>
-        )}
-
-        {/* --- KPI SUMMARY GRID --- */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* KPI 1: Dotación Promedio */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Dotación Promedio Real</p>
-              <h3 className="text-3xl font-black text-slate-900 mt-1">{avgRealStaff} <span className="text-xs text-slate-400 font-bold">de 10 nominal</span></h3>
-              <p className="text-[11px] text-slate-400 mt-1.5 font-medium leading-relaxed">
-                Promedio de técnicos efectivamente presentes por turno.
-              </p>
-            </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-400">Turnos con ausentismo:</span>
-              <span className={"font-black px-2 py-0.5 rounded-lg " + (deficitShiftsCount > 0 ? "text-rose-600 bg-rose-50 border border-rose-100" : "text-emerald-600 bg-emerald-50")}>
-                {deficitShiftsCount} turnos
+        {/* Semáforo KPI Interactivo (3 Niveles + Sin Fecha) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          {/* KPI Crítico (< 30 días o Vencidos) */}
+          <button
+            type="button"
+            onClick={() => setExpiryStatusFilter(prev => prev === 'critical' ? 'all' : 'critical')}
+            className={`text-left p-4 rounded-2xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${
+              expiryStatusFilter === 'critical'
+                ? 'bg-rose-50 border-rose-400 ring-2 ring-rose-500/25'
+                : 'bg-white border-rose-100 hover:border-rose-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black text-rose-600 uppercase tracking-wider">
+                Crítico (&lt; 30 días / Vencido)
               </span>
+              <span className="w-3 h-3 rounded-full bg-rose-500 shadow-xs"></span>
             </div>
-          </div>
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl sm:text-3xl font-black text-rose-700">{expirySummary.criticalProducts}</span>
+              <span className="text-xs font-bold text-rose-500">productos</span>
+            </div>
+            <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+              {expirySummary.criticalBatches} lote(s) en alerta crítica
+            </p>
+          </button>
 
-          {/* KPI 2: Factor de Sobrecarga */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Índice de Sobrecarga</p>
-              <h3 className="text-3xl font-black text-purple-700 mt-1">x{avgOverload} <span className="text-xs text-purple-400 font-bold">FTE/Téc</span></h3>
-              <p className="text-[11px] text-slate-400 mt-1.5 font-medium leading-relaxed">
-                Cada técnico presente asume la carga laboral equivalente a {avgOverload} personas.
-              </p>
-            </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-400">Estado Clínico:</span>
-              <span className={"font-black px-2.5 py-0.5 rounded-lg text-[10px] uppercase " + (
-                avgOverload > 1.3 ? "bg-rose-50 text-rose-700 border border-rose-100 animate-pulse" : 
-                avgOverload > 1.1 ? "bg-amber-50 text-amber-700 border border-amber-100" : 
-                "bg-emerald-50 text-emerald-700 border border-emerald-100"
-              )}>
-                {avgOverload > 1.3 ? "Riesgo Crítico" : avgOverload > 1.1 ? "Sobrecarga" : "Operación Segura"}
+          {/* KPI Por vencer (30 a 90 días) */}
+          <button
+            type="button"
+            onClick={() => setExpiryStatusFilter(prev => prev === 'warning' ? 'all' : 'warning')}
+            className={`text-left p-4 rounded-2xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${
+              expiryStatusFilter === 'warning'
+                ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-500/25'
+                : 'bg-white border-amber-100 hover:border-amber-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black text-amber-600 uppercase tracking-wider">
+                Por Vencer (30 a 90 días)
               </span>
+              <span className="w-3 h-3 rounded-full bg-amber-400 shadow-xs"></span>
             </div>
-          </div>
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl sm:text-3xl font-black text-amber-700">{expirySummary.warningProducts}</span>
+              <span className="text-xs font-bold text-amber-600">productos</span>
+            </div>
+            <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+              {expirySummary.warningBatches} lote(s) próximos • Priorizar FEFO
+            </p>
+          </button>
 
-          {/* KPI 3: Litros Preparados */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Volumen de Producción</p>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {(totalLitersLacteos + totalLitersEnterales).toFixed(1)} <span className="text-xs text-slate-400 font-bold">Litros</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-1.5 font-medium leading-relaxed">
-                Total acumulado en el periodo de estudio.
-              </p>
+          {/* KPI Vigentes (> 90 días) */}
+          <button
+            type="button"
+            onClick={() => setExpiryStatusFilter(prev => prev === 'ok' ? 'all' : 'ok')}
+            className={`text-left p-4 rounded-2xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${
+              expiryStatusFilter === 'ok'
+                ? 'bg-emerald-50 border-emerald-400 ring-2 ring-emerald-500/25'
+                : 'bg-white border-emerald-100 hover:border-emerald-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black text-emerald-600 uppercase tracking-wider">
+                Vigentes (&gt; 90 días)
+              </span>
+              <span className="w-3 h-3 rounded-full bg-emerald-500 shadow-xs"></span>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex justify-between text-[10px] text-slate-500 font-bold">
-              <span>Lácteos: {totalLitersLacteos.toFixed(1)}L</span>
-              <span>Enterales: {totalLitersEnterales.toFixed(1)}L</span>
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl sm:text-3xl font-black text-emerald-700">{expirySummary.okProducts}</span>
+              <span className="text-xs font-bold text-emerald-600">productos</span>
             </div>
-          </div>
+            <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+              {expirySummary.okBatches} lote(s) con buena vigencia
+            </p>
+          </button>
 
-          {/* KPI 4: Pacientes y Entregas */}
-          <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col justify-between hover:shadow-md transition-shadow">
-            <div>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Carga Logística Total</p>
-              <h3 className="text-2xl font-black text-slate-900 mt-1">
-                {totalProductos} <span className="text-xs text-slate-400 font-bold">Productos</span>
-              </h3>
-              <p className="text-[11px] text-slate-400 mt-1.5 font-medium leading-relaxed">
-                Entregados a {totalPacientes} pacientes hospitalizados.
-              </p>
+          {/* KPI Sin Fecha */}
+          <button
+            type="button"
+            onClick={() => setExpiryStatusFilter(prev => prev === 'none' ? 'all' : 'none')}
+            className={`text-left p-4 rounded-2xl border transition-all cursor-pointer shadow-sm hover:shadow-md ${
+              expiryStatusFilter === 'none'
+                ? 'bg-slate-100 border-slate-400 ring-2 ring-slate-400/25'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                Sin Fecha Registrada
+              </span>
+              <span className="w-3 h-3 rounded-full bg-slate-300 shadow-xs"></span>
             </div>
-            <div className="mt-3 pt-3 border-t border-slate-100 flex justify-between text-xs text-slate-500 font-bold">
-              <span>Pacientes: {totalPacientes}</span>
-              <span>Rendimiento: {(totalProductos > 0 && totalPacientes > 0 ? totalProductos / totalPacientes : 1.2).toFixed(1)} p/pac</span>
+            <div className="flex items-baseline gap-2 mt-1.5">
+              <span className="text-2xl sm:text-3xl font-black text-slate-700">{expirySummary.noDateProducts}</span>
+              <span className="text-xs font-bold text-slate-500">productos</span>
             </div>
-          </div>
+            <p className="text-[10px] text-slate-500 font-medium mt-0.5">
+              Pendientes de ingresar fecha
+            </p>
+          </button>
         </div>
 
-        {/* --- SECCIÓN DE FORMULARIO E INGRESO DE RESUMEN --- */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
-          {/* Formulario Consolidado (5/12) */}
-          <div className="lg:col-span-5 bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col gap-4">
-            <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-              <PlusCircle className="w-4 h-4 text-purple-600" />
-              Registrar Resumen de Turno (SEDILE/CEFE)
-            </h3>
+        {/* Barra de Filtros, Buscador y Categorías */}
+        <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col gap-3">
+          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+            {/* Buscador */}
+            <div className="relative flex-1 lg:max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Buscar producto, código o N° de lote..."
+                value={expirySearch}
+                onChange={(e) => setExpirySearch(e.target.value)}
+                className="w-full pl-10 pr-8 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
+              />
+              {expirySearch && (
+                <button
+                  type="button"
+                  onClick={() => setExpirySearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
-            <form onSubmit={handleAddWorkloadRecord} className="flex flex-col gap-3.5">
-              
-              {/* Fecha y Turno */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Fecha del Turno</label>
-                  <input
-                    type="date"
-                    required
-                    value={newWorkload.fecha || ''}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, fecha: e.target.value }))}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
+            {/* Controles derecha */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setExpiryOnlyWithStock(prev => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                  expiryOnlyWithStock
+                    ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                <Check className={`w-3.5 h-3.5 ${expiryOnlyWithStock ? 'opacity-100' : 'opacity-30'}`} />
+                <span>Solo con stock &gt; 0</span>
+              </button>
 
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Turno</label>
-                  <select
-                    value={newWorkload.turno || 'Día'}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, turno: e.target.value as any }))}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  >
-                    <option value="Día">Día (08:00 - 20:00)</option>
-                    <option value="Noche">Noche (20:00 - 08:00)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Dotación Nominal (Teórica) y Real */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Dotación Teórica (Nominal)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={newWorkload.dotacion_teorica}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, dotacion_teorica: Number(e.target.value) || 10 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Dotación Real Presente</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="20"
-                    value={newWorkload.dotacion_real}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, dotacion_real: Number(e.target.value) || 10 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
-              </div>
-
-              {/* Checkboxes de Ausencias (Si dotación real < dotación teórica) */}
-              {(newWorkload.dotacion_real || 10) < (newWorkload.dotacion_teorica || 10) && (
-                <div className="bg-rose-50/50 border border-rose-100 rounded-xl p-3 flex flex-col gap-2 animate-fade-in">
-                  <span className="text-[9px] font-black text-rose-800 uppercase">⚠️ Registrar causas de las ausencias ({ (newWorkload.dotacion_teorica || 10) - (newWorkload.dotacion_real || 10) } personas):</span>
-                  <div className="grid grid-cols-2 gap-2 text-[10px] text-rose-955 font-bold">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input 
-                        type="checkbox"
-                        checked={(newWorkload.motivos_ausencia || []).includes('Licencia Médica')}
-                        onChange={(e) => handleAusenciaCheckboxChange('Licencia Médica', e.target.checked)}
-                        className="rounded text-rose-600 focus:ring-rose-500/20 w-3.5 h-3.5"
-                      />
-                      <span>Licencia Médica</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input 
-                        type="checkbox"
-                        checked={(newWorkload.motivos_ausencia || []).includes('Vacaciones / Feriado')}
-                        onChange={(e) => handleAusenciaCheckboxChange('Vacaciones / Feriado', e.target.checked)}
-                        className="rounded text-rose-600 focus:ring-rose-500/20 w-3.5 h-3.5"
-                      />
-                      <span>Vacaciones / Feriado</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input 
-                        type="checkbox"
-                        checked={(newWorkload.motivos_ausencia || []).includes('Permiso Administrativo')}
-                        onChange={(e) => handleAusenciaCheckboxChange('Permiso Administrativo', e.target.checked)}
-                        className="rounded text-rose-600 focus:ring-rose-500/20 w-3.5 h-3.5"
-                      />
-                      <span>Permiso</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input 
-                        type="checkbox"
-                        checked={(newWorkload.motivos_ausencia || []).includes('Ausencia injustificada')}
-                        onChange={(e) => handleAusenciaCheckboxChange('Ausencia injustificada', e.target.checked)}
-                        className="rounded text-rose-600 focus:ring-rose-500/20 w-3.5 h-3.5"
-                      />
-                      <span>Injustificada</span>
-                    </label>
-                  </div>
-                </div>
+              {expiryStatusFilter !== 'all' && (
+                <button
+                  type="button"
+                  onClick={() => setExpiryStatusFilter('all')}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold bg-purple-100 text-purple-700 hover:bg-purple-200 border border-purple-200 transition-all cursor-pointer flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Limpiar filtro estado</span>
+                </button>
               )}
 
-              {/* Producción de Fórmulas en Litros */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Litros Lácteos preparados</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="Ej: 17.85"
-                    value={newWorkload.litros_lacteos === 0 ? '' : newWorkload.litros_lacteos}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, litros_lacteos: Number(e.target.value) || 0 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
+              <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold">
+                {filteredExpiryRows.length} producto{filteredExpiryRows.length === 1 ? '' : 's'}
+              </span>
+            </div>
+          </div>
 
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Litros Enterales preparados</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    placeholder="Ej: 11.2"
-                    value={newWorkload.litros_enterales === 0 ? '' : newWorkload.litros_enterales}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, litros_enterales: Number(e.target.value) || 0 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
-              </div>
-
-              {/* Pacientes y Productos */}
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Pacientes atendidos</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Ej: 170"
-                    value={newWorkload.pacientes_atendidos === 0 ? '' : newWorkload.pacientes_atendidos}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, pacientes_atendidos: Number(e.target.value) || 0 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="text-[10px] font-bold text-slate-400 uppercase">Productos entregados</label>
-                  <input
-                    type="number"
-                    min="0"
-                    placeholder="Ej: 191"
-                    value={newWorkload.productos_entregados === 0 ? '' : newWorkload.productos_entregados}
-                    onChange={(e) => setNewWorkload(prev => ({ ...prev, productos_entregados: Number(e.target.value) || 0 }))}
-                    className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                  />
-                </div>
-              </div>
-
-              {/* Checkboxes de Incidentes / Alertas */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[10px] font-bold text-slate-400 uppercase">Incidentes / Retrasos del Turno</label>
-                <div className="border border-slate-200/80 rounded-xl p-3 flex flex-col gap-2 text-[10px] font-bold text-slate-650">
-                  <label className="flex items-center gap-2 cursor-pointer hover:text-slate-800">
-                    <input 
-                      type="checkbox"
-                      checked={(newWorkload.incidentes_detectados || []).includes('Altas no informadas en sala')}
-                      onChange={(e) => handleIncidenteCheckboxChange('Altas no informadas en sala', e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500/20 w-3.5 h-3.5"
-                    />
-                    <span>Altas no informadas en sala (provoca mermas)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer hover:text-slate-800">
-                    <input 
-                      type="checkbox"
-                      checked={(newWorkload.incidentes_detectados || []).includes('Cambios de habitación sin aviso')}
-                      onChange={(e) => handleIncidenteCheckboxChange('Cambios de habitación sin aviso', e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500/20 w-3.5 h-3.5"
-                    />
-                    <span>Cambios de habitación sin aviso (retrasos en ruta)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer hover:text-slate-800">
-                    <input 
-                      type="checkbox"
-                      checked={(newWorkload.incidentes_detectados || []).includes('Pedidos de Urgencia ("Fuera de hora")')}
-                      onChange={(e) => handleIncidenteCheckboxChange('Pedidos de Urgencia ("Fuera de hora")', e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500/20 w-3.5 h-3.5"
-                    />
-                    <span>Pedidos de urgencia fuera de hora</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer hover:text-slate-800">
-                    <input 
-                      type="checkbox"
-                      checked={(newWorkload.incidentes_detectados || []).includes('Falta de apoyo y demoras externas')}
-                      onChange={(e) => handleIncidenteCheckboxChange('Falta de apoyo y demoras externas', e.target.checked)}
-                      className="rounded text-purple-600 focus:ring-purple-500/20 w-3.5 h-3.5"
-                    />
-                    <span>Falta de carros o asistencia de enfermería</span>
-                  </label>
-                </div>
-              </div>
-
-              {/* Observaciones */}
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-slate-400 uppercase">Observación General / Notas</label>
-                <input
-                  type="text"
-                  placeholder="Detallar eventos excepcionales del turno..."
-                  value={newWorkload.observaciones || ''}
-                  onChange={(e) => setNewWorkload(prev => ({ ...prev, observaciones: e.target.value }))}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-purple-500/20"
-                />
-              </div>
-
+          {/* Pills de Categoría */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {expiryCategories.map(cat => (
               <button
-                type="submit"
-                disabled={loadingWorkload}
-                className="w-full py-3 mt-2 bg-purple-600 hover:bg-purple-500 disabled:bg-purple-300 text-white font-black text-xs rounded-xl shadow-md transition-all active:scale-98 flex items-center justify-center gap-1.5"
+                key={cat.key}
+                type="button"
+                onClick={() => setExpiryCategoryFilter(cat.key)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  expiryCategoryFilter === cat.key
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
               >
-                {loadingWorkload ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-                <span>Guardar Resumen de Turno</span>
+                {cat.label}
               </button>
-            </form>
-          </div>
-
-          {/* Gráficos de Dotación e Incidentes (7/12) */}
-          <div className="lg:col-span-7 flex flex-col gap-6">
-            
-            {/* Gráfico 1: Dotación Teórica vs Real */}
-            <div className="bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
-              <div>
-                <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                  <Users className="w-4 h-4 text-purple-600" />
-                  Brecha de Personal: Dotación Real vs Teórica
-                </h3>
-                <p className="text-[10px] text-slate-400 font-semibold mt-1">
-                  Muestra la diferencia entre los 10 técnicos nominales requeridos y el personal real que trabajó en cada turno.
-                </p>
-              </div>
-
-              <div className="my-4">
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={dotacionChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis dataKey="name" stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} />
-                    <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} domain={[0, 12]} />
-                    <Tooltip 
-                      contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 'bold' }} 
-                    />
-                    <Legend verticalAlign="top" height={36} iconSize={10} style={{ fontSize: '10px' }} />
-                    <Bar name="Dotación Real" dataKey="Dotación Real" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
-                    <Bar name="Dotación Teórica" dataKey="Dotación Teórica" fill="#cbd5e1" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Gráfico 4: Frecuencia de Incidentes en Turnos */}
-            <div className="bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
-              <div>
-                <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-500" />
-                  Cuellos de Botella más Frecuentes (% de turnos afectados)
-                </h3>
-                <p className="text-[10px] text-slate-400 font-semibold mt-1">
-                  Muestra la frecuencia porcentual de eventos adversos que interrumpen el flujo regular de SEDILE/CEFE.
-                </p>
-              </div>
-
-              <div className="my-3">
-                <ResponsiveContainer width="100%" height={160}>
-                  <BarChart layout="vertical" data={incidentesChartData} margin={{ top: 10, right: 10, left: 35, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                    <XAxis type="number" stroke="#94a3b8" fontSize={9} unit="%" domain={[0, 100]} tickLine={false} axisLine={false} />
-                    <YAxis type="category" dataKey="name" stroke="#64748b" fontSize={9} width={120} tickLine={false} axisLine={false} />
-                    <Tooltip 
-                      contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 'bold' }}
-                      formatter={(value) => [value + '%', 'Frecuencia de Ocurrencia']} 
-                    />
-                    <Bar dataKey="Frecuencia (%)" radius={[0, 4, 4, 0]}>
-                      {incidentesChartData.map((entry, index) => {
-                        const colors = ['#ef4444', '#f59e0b', '#8b5cf6', '#64748b'];
-                        return <Cell key={'cell-' + index} fill={colors[index % colors.length]} />;
-                      })}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
+            ))}
           </div>
         </div>
 
-        {/* --- SEGUNDA LÍNEA DE GRÁFICOS (LITROS Y LOGÍSTICA) --- */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Gráfico 2: Producción de Litros */}
-          <div className="lg:col-span-6 bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
-            <div>
-              <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                <FileText className="w-4 h-4 text-blue-500" />
-                Volumen Clínico Preparado: Lácteos vs Enterales (Litros)
-              </h3>
-              <p className="text-[10px] text-slate-400 font-semibold mt-1">
-                Comportamiento histórico del volumen en litros procesado por turno.
-              </p>
+        {/* Listado de Productos con Gestión Inline de Múltiples Lotes */}
+        <div className="flex flex-col gap-3">
+          {filteredExpiryRows.length === 0 ? (
+            <div className="bg-white border-2 border-dashed border-slate-200 rounded-3xl p-10 text-center">
+              <Calendar className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+              <p className="text-sm font-bold text-slate-600">No se encontraron productos con los filtros aplicados</p>
+              <p className="text-xs text-slate-400 mt-1">Prueba quitando el filtro de estado, categoría o búsqueda.</p>
             </div>
+          ) : (
+            filteredExpiryRows.map(({ item, batches, earliestStatus }) => {
+              const isAddingHere = addingBatchForProductId === item.id;
+              const isRth = item.categoria.toLowerCase().includes('rth');
+              const accentClass = !earliestStatus
+                ? 'border-l-slate-300'
+                : earliestStatus.level === 'critical'
+                  ? 'border-l-rose-500'
+                  : earliestStatus.level === 'warning'
+                    ? 'border-l-amber-400'
+                    : 'border-l-emerald-500';
 
-            <div className="my-4">
-              <ResponsiveContainer width="100%" height={180}>
-                <LineChart data={litrosChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} unit=" L" />
-                  <Tooltip contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 'bold' }} />
-                  <Legend verticalAlign="top" height={36} iconSize={10} style={{ fontSize: '10px' }} />
-                  <Line type="monotone" name="Fórmulas Lácteas" dataKey="Lácteos (L)" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                  <Line type="monotone" name="Soportes Enterales" dataKey="Enterales (L)" stroke="#06b6d4" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white rounded-2xl border border-slate-200/90 border-l-4 ${accentClass} shadow-xs hover:shadow-md transition-all overflow-hidden`}
+                >
+                  {/* Fila Principal del Producto */}
+                  <div className="p-3.5 sm:p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    {/* Info Producto */}
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-black text-slate-800 text-sm sm:text-base truncate">
+                          {item.nombre}
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold">
+                          {item.unidad || 'Unidad'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-black ${
+                            isRth
+                              ? 'bg-indigo-100 text-indigo-700 border border-indigo-200'
+                              : 'bg-purple-50 text-purple-700 border border-purple-100'
+                          }`}
+                        >
+                          {item.categoria}
+                        </span>
+                        {batches.length > 1 && (
+                          <span className="px-2 py-0.5 rounded-full bg-purple-600 text-white text-[10px] font-black">
+                            {batches.length} lotes
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 font-medium">
+                        {item.codigo && item.codigo !== 'N/A' && (
+                          <span className="font-mono text-slate-400">Cód: {item.codigo}</span>
+                        )}
+                        <span>
+                          Stock SEDILE: <strong className="text-slate-700">{item.stock_sedile}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Bodega Leches: <strong className="text-slate-700">{item.stock_bodega_leches}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Total: <strong className="text-indigo-700">{item.stock_total}</strong>
+                        </span>
+                      </div>
+                    </div>
 
-          {/* Gráfico 3: Carga Logística (Pacientes y Productos) */}
-          <div className="lg:col-span-6 bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
-            <div>
-              <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                <Users className="w-4 h-4 text-indigo-600" />
-                Carga Logística y de Distribución: Pacientes vs Productos
-              </h3>
-              <p className="text-[10px] text-slate-400 font-semibold mt-1">
-                Evolución de los pacientes hospitalizados visitados y número de preparados entregados.
-              </p>
-            </div>
+                    {/* Estado Más Próximo + Botón Agregar Lote */}
+                    <div className="flex flex-wrap items-center justify-between md:justify-end gap-2.5 shrink-0">
+                      {earliestStatus ? (
+                        <div className={`px-3 py-1.5 rounded-xl border text-xs font-black flex items-center gap-1.5 ${earliestStatus.badgeClass}`}>
+                          <span>{earliestStatus.dot}</span>
+                          <span>{earliestStatus.label}</span>
+                          <span className="font-mono opacity-80">({formatExpiryDateCL(batches[0].fecha_vencimiento)})</span>
+                        </div>
+                      ) : (
+                        <span className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold">
+                          ⚪ Sin fecha registrada
+                        </span>
+                      )}
 
-            <div className="my-4">
-              <ResponsiveContainer width="100%" height={180}>
-                <AreaChart data={logisticaChartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                  <XAxis dataKey="name" stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} />
-                  <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} axisLine={false} />
-                  <Tooltip contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 'bold' }} />
-                  <Legend verticalAlign="top" height={36} iconSize={10} style={{ fontSize: '10px' }} />
-                  <Area type="monotone" name="Productos Entregados" dataKey="Productos Entregados" stroke="#8b5cf6" fill="#f3e8ff" strokeWidth={2} />
-                  <Area type="monotone" name="Pacientes Atendidos" dataKey="Pacientes Atendidos" stroke="#4f46e5" fill="#e0e7ff" strokeWidth={2} />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-        </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isAddingHere) {
+                            setAddingBatchForProductId(null);
+                          } else {
+                            setEditingBatchKey(null);
+                            setAddingBatchForProductId(item.id);
+                            setNewBatchDraft({
+                              fecha_vencimiento: '',
+                              cantidad: '',
+                              ubicacion: 'SEDILE',
+                              lote: ''
+                            });
+                          }
+                        }}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+                          isAddingHere
+                            ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                            : 'bg-purple-600 hover:bg-purple-500 text-white shadow-xs'
+                        }`}
+                      >
+                        {isAddingHere ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                        <span>{isAddingHere ? 'Cancelar' : (batches.length === 0 ? 'Ingresar fecha' : 'Agregar lote')}</span>
+                      </button>
+                    </div>
+                  </div>
 
-        {/* --- TRABAJO INVISIBLE (Información Basal de Muestra Estática) --- */}
-        <div className="bg-white border border-slate-200/60 rounded-2xl p-5 shadow-sm flex flex-col justify-between">
-          <div>
-            <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-              <Clock className="w-4 h-4 text-purple-600" />
-              El Trabajo Invisible Basal (Tareas Logísticas No Clínicas por Turno)
-            </h3>
-            <p className="text-[11px] text-purple-900 bg-purple-50 border border-purple-100 rounded-xl px-3 py-2 mt-2 font-bold leading-relaxed">
-              📢 Las tareas logísticas complementarias suman casi 2 horas (<strong className="text-purple-700">{totalInvisibleMins} minutos</strong>) por turno de trabajo logístico adicional por técnico que no se registra como envasado directo.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 my-4">
-            {/* Gráfico de Torta */}
-            <div className="md:col-span-6 flex justify-center">
-              <div className="w-full max-w-[200px]">
-                <ResponsiveContainer width="100%" height={170}>
-                  <PieChart>
-                    <Pie
-                      data={fixedInvisibleData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={45}
-                      outerRadius={65}
-                      paddingAngle={3}
-                      dataKey="value"
+                  {/* Formulario Inline para Agregar Nuevo Lote */}
+                  {isAddingHere && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleAddExpiryBatch(item.id);
+                      }}
+                      className="mx-3.5 sm:mx-4 mb-3.5 p-3.5 rounded-2xl bg-purple-50/80 border border-purple-200 flex flex-col gap-3 animate-fade-in"
                     >
-                      {fixedInvisibleData.map((entry, index) => (
-                        <Cell key={'cell-' + index} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip 
-                      contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 'bold' }}
-                      formatter={(value) => [value + ' min', 'Promedio']} 
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-black text-purple-900 uppercase tracking-wider flex items-center gap-1.5">
+                          <PlusCircle className="w-3.5 h-3.5 text-purple-600" />
+                          Nuevo Lote para {item.nombre}
+                        </span>
+                        <span className="text-[10px] text-purple-600 font-semibold">
+                          Se ordenará automáticamente según fecha (FEFO)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
+                        <div className="lg:col-span-3 flex flex-col gap-1">
+                          <label className="text-[10px] font-bold text-slate-600 uppercase">Fecha de Vencimiento *</label>
+                          <input
+                            type="date"
+                            required
+                            autoFocus
+                            value={newBatchDraft.fecha_vencimiento}
+                            onChange={(e) => setNewBatchDraft(prev => ({ ...prev, fecha_vencimiento: e.target.value }))}
+                            className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/30"
+                          />
+                        </div>
+                        <div className="lg:col-span-2 flex flex-col gap-1">
+                          <label className="text-[10px] font-bold text-slate-600 uppercase">Cantidad (uds)</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            placeholder="Ej: 12"
+                            value={newBatchDraft.cantidad}
+                            onChange={(e) => setNewBatchDraft(prev => ({ ...prev, cantidad: e.target.value }))}
+                            className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-xl text-xs font-bold text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-purple-500/30"
+                          />
+                        </div>
+                        <div className="lg:col-span-3 flex flex-col gap-1">
+                          <label className="text-[10px] font-bold text-slate-600 uppercase">Ubicación</label>
+                          <select
+                            value={newBatchDraft.ubicacion}
+                            onChange={(e) => setNewBatchDraft(prev => ({ ...prev, ubicacion: e.target.value as 'SEDILE' | 'Bodega Leches' | 'Ambas' }))}
+                            className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/30"
+                          >
+                            <option value="SEDILE">SEDILE</option>
+                            <option value="Bodega Leches">Bodega Leches</option>
+                            <option value="Ambas">Ambas (SEDILE + Bodega)</option>
+                          </select>
+                        </div>
+                        <div className="lg:col-span-2 flex flex-col gap-1">
+                          <label className="text-[10px] font-bold text-slate-600 uppercase">N° Lote (opcional)</label>
+                          <input
+                            type="text"
+                            placeholder="Ej: L2504A"
+                            value={newBatchDraft.lote}
+                            onChange={(e) => setNewBatchDraft(prev => ({ ...prev, lote: e.target.value }))}
+                            className="w-full px-3 py-1.5 bg-white border border-purple-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/30"
+                          />
+                        </div>
+                        <div className="lg:col-span-2 flex items-center gap-1.5">
+                          <button
+                            type="submit"
+                            className="flex-1 py-1.5 px-3 bg-purple-600 hover:bg-purple-500 text-white font-black text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Guardar</span>
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
 
-            {/* Leyenda personalizada */}
-            <div className="md:col-span-6 flex flex-col gap-2">
-              {fixedInvisibleData.map((entry, idx) => (
-                <div key={idx} className="flex items-center justify-between text-[11px] font-medium border-b border-slate-100 pb-1.5">
-                  <div className="flex items-center gap-2 text-slate-600 truncate max-w-[190px]">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: entry.color }}></span>
-                    <span className="truncate">{entry.name}</span>
-                  </div>
-                  <span className="font-mono font-black text-slate-800 shrink-0">
-                    {entry.value} min ({entry.range})
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+                  {/* Lista Inline de Lotes Ordenados FEFO */}
+                  {batches.length > 0 && (
+                    <div className="border-t border-slate-100 bg-slate-50/70 px-3.5 sm:px-4 py-2.5 flex flex-col gap-2">
+                      {batches.map((batch, idx) => {
+                        const status = getExpiryStatus(batch.fecha_vencimiento);
+                        const isEditingThis = editingBatchKey?.productId === item.id && editingBatchKey?.batchId === batch.id;
 
-        {/* --- SECCIÓN 4: INTEGRACIÓN COLAPSABLE DE BITÁCORA EXISTENTE (HISTÓRICO Y EDICIÓN) --- */}
-        <div className="flex flex-col gap-4 mt-2">
-          <div className="flex justify-center">
-            <button
-              onClick={() => setShowOriginalLog(prev => !prev)}
-              className="flex items-center justify-center gap-2 px-6 py-3 bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold rounded-xl transition-all shadow-md active:scale-95 cursor-pointer"
-            >
-              {showOriginalLog ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              <span>{showOriginalLog ? 'Ocultar Historial y Configuración de Planta' : 'Ver Historial Completo y Configuración de Planta'}</span>
-            </button>
-          </div>
-
-          {showOriginalLog && (
-            <div className="flex flex-col gap-6 p-4 bg-slate-100/50 rounded-3xl border border-slate-200/60 mt-2 animate-fade-in">
-              
-              <div className="border-b border-slate-200 pb-2">
-                <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
-                  <Database className="w-5 h-5 text-purple-700" />
-                  Módulo de Ajustes de Planta e Historial Supabase DB
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5 font-semibold">
-                  Ajustar los parámetros de días y dotación promedio general, y visualizar/eliminar registros específicos.
-                </p>
-              </div>
-
-              {/* Configuración de Planta */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col gap-4">
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                    <Users className="w-4 h-4 text-purple-500" />
-                    Parámetros Generales de Muestreo
-                  </h3>
-                  
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase">Días del Estudio (Muestreo)</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="90"
-                      value={workloadDaysLimit}
-                      onChange={(e) => setWorkloadDaysLimit(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none"
-                    />
-                    <span className="text-[9px] text-slate-400 font-medium italic">
-                      * Turnos totales con registros activos: <strong className="text-slate-600">{normalizedRecords.length}</strong>.
-                    </span>
-                  </div>
-                </div>
-
-                <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col gap-4">
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-100 pb-2">
-                    <Users className="w-4 h-4 text-purple-500" />
-                    Dotación Teórica Promedio
-                  </h3>
-                  
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-bold text-slate-400 uppercase">Técnicos por Turno Teóricos</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max="20"
-                      value={workloadStaffCount}
-                      onChange={(e) => setWorkloadStaffCount(Math.max(1, Number(e.target.value) || 1))}
-                      className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Tabla de Registros Completa (Nuevos y Antiguos) */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/60 shadow-sm flex flex-col gap-4">
-                <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                    📋 Bitácora del Estudio de Tiempos (Registros consolidados e individuales)
-                  </h3>
-                </div>
-
-                {normalizedRecords.length === 0 ? (
-                  <div className="py-12 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-400 text-xs font-bold">
-                    La bitácora está vacía. Comience ingresando resúmenes de turno en el formulario.
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 text-slate-500 font-bold uppercase tracking-wider border-b border-slate-200">
-                          <th className="py-3 px-4 w-28">Fecha</th>
-                          <th className="py-3 px-4">Turno</th>
-                          <th className="py-3 px-4">Área / Registro</th>
-                          <th className="py-3 px-4 text-center">Dotación Real / Qty</th>
-                          <th className="py-3 px-4 text-center">Litros Lácteos</th>
-                          <th className="py-3 px-4 text-center">Litros Enterales</th>
-                          <th className="py-3 px-4 text-center">Pacientes / Prod</th>
-                          <th className="py-3 px-4">Incidentes / Observaciones</th>
-                          <th className="py-3 px-4 text-center w-16">Acciones</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 text-sm">
-                        {normalizedRecords.map((r) => {
-                          const isCons = r.is_consolidado;
+                        if (isEditingThis) {
                           return (
-                            <tr key={r.id} className="hover:bg-slate-50/30 text-slate-700 font-medium">
-                              <td className="py-3 px-4 whitespace-nowrap font-bold text-slate-800">{r.fecha}</td>
-                              <td className="py-3 px-4 whitespace-nowrap font-bold text-slate-600">
-                                <span className={"px-2.5 py-1 rounded-full text-[10px] " + (
-                                  r.turno === 'Día' ? 'bg-amber-100 text-amber-800' : 'bg-slate-700 text-slate-100'
-                                )}>
-                                  {r.turno}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 whitespace-nowrap font-semibold text-slate-700">
-                                {isCons ? 'Consolidado Turno' : r.area}
-                              </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-800">
-                                {isCons ? (r.dotacion_real + ' / ' + r.dotacion_teorica) : r.cantidad}
-                              </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-800">
-                                {isCons ? (r.litros_lacteos ? r.litros_lacteos.toFixed(2) + ' L' : '0.00 L') : '-'}
-                              </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-800">
-                                {isCons ? (r.litros_enterales ? r.litros_enterales.toFixed(2) + ' L' : '0.00 L') : '-'}
-                              </td>
-                              <td className="py-3 px-4 text-center font-bold text-slate-800">
-                                {isCons ? (r.pacientes_atendidos + ' p / ' + r.productos_entregados + ' pr') : '-'}
-                              </td>
-                              <td className="py-3 px-4 text-xs italic text-slate-500">
-                                {isCons ? (
-                                  <div className="flex flex-col gap-0.5">
-                                    {(r.motivos_ausencia && r.motivos_ausencia.length > 0) && (
-                                      <span className="text-rose-600 font-bold">Ausencias: {r.motivos_ausencia.join(', ')}</span>
-                                    )}
-                                    {(r.incidentes_detectados && r.incidentes_detectados.length > 0) && (
-                                      <span className="text-purple-600 font-bold">Alertas: {r.incidentes_detectados.join(', ')}</span>
-                                    )}
-                                    {r.observaciones && <span>Obs: {r.observaciones}</span>}
-                                  </div>
-                                ) : (r.observaciones || '-')}
-                              </td>
-                              <td className="py-3 px-4 text-center">
-                                <button
-                                  onClick={() => handleDeleteWorkloadRecord(r.id)}
-                                  className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
-                                  title="Eliminar este registro"
+                            <form
+                              key={batch.id}
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleSaveEditExpiryBatch(item.id, batch.id);
+                              }}
+                              className="p-2.5 rounded-xl bg-white border border-purple-300 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2 items-center"
+                            >
+                              <div className="lg:col-span-3">
+                                <input
+                                  type="date"
+                                  required
+                                  value={editBatchDraft.fecha_vencimiento}
+                                  onChange={(e) => setEditBatchDraft(prev => ({ ...prev, fecha_vencimiento: e.target.value }))}
+                                  className="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
+                                />
+                              </div>
+                              <div className="lg:col-span-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  placeholder="Cantidad"
+                                  value={editBatchDraft.cantidad}
+                                  onChange={(e) => setEditBatchDraft(prev => ({ ...prev, cantidad: e.target.value }))}
+                                  className="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800 font-mono"
+                                />
+                              </div>
+                              <div className="lg:col-span-3">
+                                <select
+                                  value={editBatchDraft.ubicacion}
+                                  onChange={(e) => setEditBatchDraft(prev => ({ ...prev, ubicacion: e.target.value as 'SEDILE' | 'Bodega Leches' | 'Ambas' }))}
+                                  className="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <option value="SEDILE">SEDILE</option>
+                                  <option value="Bodega Leches">Bodega Leches</option>
+                                  <option value="Ambas">Ambas</option>
+                                </select>
+                              </div>
+                              <div className="lg:col-span-2">
+                                <input
+                                  type="text"
+                                  placeholder="N° Lote"
+                                  value={editBatchDraft.lote}
+                                  onChange={(e) => setEditBatchDraft(prev => ({ ...prev, lote: e.target.value }))}
+                                  className="w-full px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-800"
+                                />
+                              </div>
+                              <div className="lg:col-span-2 flex items-center justify-end gap-1.5">
+                                <button
+                                  type="submit"
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>OK</span>
                                 </button>
-                              </td>
-                            </tr>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingBatchKey(null)}
+                                  className="px-2 py-1 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </form>
                           );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
+                        }
+
+                        return (
+                          <div
+                            key={batch.id}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200/80 hover:border-purple-200 transition-colors text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              {idx === 0 && batches.length > 1 ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase tracking-tight">
+                                  ⭐ 1° Salir (FEFO)
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-bold">
+                                  Lote #{idx + 1}
+                                </span>
+                              )}
+
+                              <span className="font-mono font-black text-slate-800">
+                                {formatExpiryDateCL(batch.fecha_vencimiento)}
+                              </span>
+
+                              <span className={`px-2 py-0.5 rounded-lg border text-[10px] font-black ${status.badgeClass}`}>
+                                {status.dot} {status.label}
+                              </span>
+
+                              <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold text-[10px]">
+                                {batch.cantidad > 0 ? `${batch.cantidad} uds.` : 'Cant. s/e'}
+                              </span>
+
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                                  batch.ubicacion === 'SEDILE'
+                                    ? 'bg-teal-50 text-teal-700 border-teal-200'
+                                    : batch.ubicacion === 'Bodega Leches'
+                                      ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                      : 'bg-purple-50 text-purple-700 border-purple-200'
+                                }`}
+                              >
+                                📍 {batch.ubicacion}
+                              </span>
+
+                              {batch.lote && (
+                                <span className="px-2 py-0.5 rounded-lg bg-slate-50 text-slate-600 border border-slate-200 font-mono text-[10px] font-semibold">
+                                  Lote: {batch.lote}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Acciones por Lote */}
+                            <div className="flex items-center justify-end gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddingBatchForProductId(null);
+                                  setEditingBatchKey({ productId: item.id, batchId: batch.id });
+                                  setEditBatchDraft({
+                                    fecha_vencimiento: batch.fecha_vencimiento,
+                                    cantidad: batch.cantidad > 0 ? String(batch.cantidad) : '',
+                                    ubicacion: batch.ubicacion,
+                                    lote: batch.lote || ''
+                                  });
+                                }}
+                                className="p-1.5 rounded-lg bg-slate-50 hover:bg-purple-50 text-slate-500 hover:text-purple-700 border border-slate-200 transition-colors cursor-pointer"
+                                title="Editar este lote"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpiryBatch(item.id, batch.id)}
+                                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="Eliminar lote (agotado o retirado)"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span className="hidden sm:inline">Agotado</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
-
-        {/* 
-          --- CHART.JS REFERENCE FOR FUTURE DEVELOPMENT ---
-          To switch to pure Chart.js in the future instead of Recharts:
-          
-          1. Install: npm install chart.js react-chartjs-2
-          2. Import in App.tsx:
-             import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Legend, ArcElement, RadialLinearScale } from 'chart.js';
-             import { Bar, Line, Pie } from 'react-chartjs-2';
-             ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Title, Tooltip, Legend, ArcElement, RadialLinearScale);
-             
-          3. Usage for times/dotación comparison bar chart:
-             const data = {
-               labels: dotacionChartData.map(d => d.name),
-               datasets: [
-                 {
-                   label: 'Dotación Real',
-                   data: dotacionChartData.map(d => d['Dotación Real']),
-                   backgroundColor: '#8b5cf6',
-                   borderRadius: 4
-                 },
-                 {
-                   label: 'Dotación Teórica',
-                   data: dotacionChartData.map(d => d['Dotación Teórica']),
-                   backgroundColor: '#cbd5e1',
-                   borderRadius: 4
-                 }
-               ]
-             };
-             return <Bar data={data} />;
-        */}
-
       </div>
     );
-  };;
-;
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col antialiased">
@@ -6258,18 +6532,18 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => {
-                    setViewMode('workload');
+                    setViewMode('vencimientos');
                     setIsGlobalEditMode(false);
                   }}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    viewMode === 'workload'
+                    viewMode === 'vencimientos'
                       ? 'bg-purple-600 text-white shadow-sm'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
                   }`}
-                  title="Ver estudio de carga laboral y dotación"
+                  title="Gestión de Fechas de Vencimiento y múltiples lotes (FEFO)"
                 >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>Carga Laboral</span>
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Gestión de Fechas de Vencimiento</span>
                 </button>
               </div>
             )}
@@ -6301,7 +6575,7 @@ export default function App() {
       <main className="flex-1 max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 py-6 sm:px-6 lg:px-8 flex flex-col gap-6">
         
         {/* --- DASHBOARD ADMIN RESUMEN (Visible para Admin) --- */}
-        {isAdmin && (
+        {isAdmin && viewMode !== 'vencimientos' && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 animate-fade-in">
             <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/60 shadow-sm flex items-center justify-between hover:shadow-md transition-shadow">
               <div>
@@ -6340,8 +6614,8 @@ export default function App() {
 
         {viewMode === 'analytics' ? (
           renderAnalyticsView()
-        ) : viewMode === 'workload' ? (
-          renderWorkloadView()
+        ) : viewMode === 'vencimientos' ? (
+          renderVencimientosView()
         ) : (
           <>
             {/* --- FILTROS, BÚSQUEDA Y EXPORTACIÓN --- */}
