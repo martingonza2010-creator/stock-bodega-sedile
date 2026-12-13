@@ -1,0 +1,36 @@
+name: Keep Supabase Projects Alive (SEDILE + NutriClínico)
+
+on:
+  schedule:
+    # Se ejecuta cada 3 días alternados a las 13:00 UTC (10:00 hrs Chile) como respaldo redundante anti-pausa
+    - cron: '0 13 2,5,8,11,14,17,20,23,26,29 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase - Stock Bodega SEDILE (consulta ligera de 1 fila)
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://muthgtxtuubcwkzjkptb.supabase.co/rest/v1/stock_sedile?select=id&limit=1" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im11dGhndHh0dXViY3dremprcHRiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjUzMzIzMTcsImV4cCI6MjA4MDkwODMxN30.uUdLWBSXK6WUrulUadBXcnhlhq2C9VGvDjaO5ogHcFE")
+          echo "SEDILE HTTP Status: $STATUS"
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            echo "Error: SEDILE respondió con HTTP $STATUS"
+            exit 1
+          fi
+
+      - name: Ping Supabase - NutriClínico (consulta ligera de 1 fila)
+        run: |
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://qibkmvtbgauobedtjapg.supabase.co/rest/v1/config_camas?select=id&limit=1" \
+            -H "apikey: sb_publishable_xCxGjcAngmfd0hJYv2uphg_yB-pF3Hp")
+          echo "NutriClínico HTTP Status: $STATUS"
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            echo "Error: NutriClínico respondió con HTTP $STATUS"
+            exit 1
+          fi
+
+      - name: Confirmación
+        run: echo "Ambos proyectos Supabase (SEDILE y NutriClínico) respondieron 200 OK y se mantienen activos."
