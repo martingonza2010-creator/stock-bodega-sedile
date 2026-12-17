@@ -905,6 +905,7 @@ export default function App() {
   const [expiryCategoryFilter, setExpiryCategoryFilter] = useState<string>('Nutricionales');
   const [expiryStatusFilter, setExpiryStatusFilter] = useState<'all' | 'critical' | 'warning' | 'ok' | 'none'>('all');
   const [expiryOnlyWithStock, setExpiryOnlyWithStock] = useState(false);
+  const [expiryOnlyWithDate, setExpiryOnlyWithDate] = useState(false);
   const [addingBatchForProductId, setAddingBatchForProductId] = useState<string | null>(null);
   const [newBatchDraft, setNewBatchDraft] = useState<{
     fecha_vencimiento: string;
@@ -1571,6 +1572,7 @@ export default function App() {
   };
 
   const handleAddExpiryBatch = (productId: string) => {
+    if (!isAdmin) return;
     if (!newBatchDraft.fecha_vencimiento) {
       showToast("Debe seleccionar una fecha de vencimiento", "error");
       return;
@@ -1595,6 +1597,7 @@ export default function App() {
   };
 
   const handleSaveEditExpiryBatch = (productId: string, batchId: string) => {
+    if (!isAdmin) return;
     if (!editBatchDraft.fecha_vencimiento) {
       showToast("La fecha de vencimiento es obligatoria", "error");
       return;
@@ -1622,6 +1625,7 @@ export default function App() {
   };
 
   const handleDeleteExpiryBatch = (productId: string, batchId: string) => {
+    if (!isAdmin) return;
     const existing = expiryBatchesByProduct[productId] || [];
     const filtered = existing.filter(b => b.id !== batchId);
     const nextMap = { ...expiryBatchesByProduct };
@@ -2013,9 +2017,11 @@ export default function App() {
   // Cierre de Sesión
   const handleLogout = () => {
     setIsAdmin(false);
-    setViewMode('table');
+    setViewMode(prev => (prev === 'analytics' ? 'table' : prev));
+    setAddingBatchForProductId(null);
+    setEditingBatchKey(null);
     localStorage.removeItem('stock_sedile_admin');
-    showToast("Sesión cerrada. Modo público reactivado", "success");
+    showToast("Sesión cerrada. Modo público (solo lectura) reactivado", "success");
     setEditingId(null);
   };
 
@@ -5591,6 +5597,7 @@ export default function App() {
     const filteredExpiryRows = enrichedRows
       .filter(({ item, batches, earliestStatus }) => {
         if (expiryOnlyWithStock && (item.stock_total || 0) <= 0) return false;
+        if (expiryOnlyWithDate && batches.length === 0) return false;
 
         if (expiryStatusFilter === 'none' && earliestStatus !== null) return false;
         if (expiryStatusFilter === 'critical' && earliestStatus?.level !== 'critical') return false;
@@ -5924,27 +5931,39 @@ export default function App() {
             </div>
           </div>
 
-          {/* Botones de Exportación */}
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Botones de Exportación (Solo Admin) o Indicador Solo Lectura (Público) */}
+          {isAdmin ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={copyVencimientosToExcel}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold rounded-xl transition-all active:scale-95 cursor-pointer"
+                title="Copiar listado de lotes y fechas de vencimiento en formato Excel"
+              >
+                <Clipboard className="w-3.5 h-3.5 text-emerald-300" />
+                <span>Copiar Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={exportVencimientosAsImage}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-600 hover:bg-purple-500 border border-purple-400/40 text-white text-xs font-bold rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
+                title="Descargar reporte visual de vencimientos en imagen PNG"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-purple-100" />
+                <span>Reporte Imagen (PNG)</span>
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={copyVencimientosToExcel}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-bold rounded-xl transition-all active:scale-95 cursor-pointer"
-              title="Copiar listado de lotes y fechas de vencimiento en formato Excel"
+              onClick={() => setShowPinModal(true)}
+              className="flex items-center gap-2 px-3.5 py-2 bg-white/10 hover:bg-white/20 border border-white/20 text-purple-100 text-xs font-bold rounded-xl transition-all shrink-0 cursor-pointer"
+              title="Haz clic para ingresar como Administrador y editar fechas o lotes"
             >
-              <Clipboard className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Copiar Excel</span>
+              <Lock className="w-3.5 h-3.5 text-amber-300" />
+              <span>Modo Solo Lectura · Admin para editar</span>
             </button>
-            <button
-              type="button"
-              onClick={exportVencimientosAsImage}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-purple-600 hover:bg-purple-500 border border-purple-400/40 text-white text-xs font-bold rounded-xl shadow-md transition-all active:scale-95 cursor-pointer"
-              title="Descargar reporte visual de vencimientos en imagen PNG"
-            >
-              <ImageIcon className="w-3.5 h-3.5 text-purple-100" />
-              <span>Reporte Imagen (PNG)</span>
-            </button>
-          </div>
+          )}
         </div>
 
         {/* Semáforo KPI Interactivo (3 Niveles + Sin Fecha) */}
@@ -6089,6 +6108,20 @@ export default function App() {
                 <span>Solo con stock &gt; 0</span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => setExpiryOnlyWithDate(prev => !prev)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                  expiryOnlyWithDate
+                    ? 'bg-purple-600 text-white border-purple-600 shadow-xs'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title="Mostrar solo productos que ya tienen al menos una fecha de vencimiento registrada"
+              >
+                <Check className={`w-3.5 h-3.5 ${expiryOnlyWithDate ? 'opacity-100' : 'opacity-30'}`} />
+                <span>Solo con fecha</span>
+              </button>
+
               {expiryStatusFilter !== 'all' && (
                 <button
                   type="button"
@@ -6208,36 +6241,38 @@ export default function App() {
                         </span>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isAddingHere) {
-                            setAddingBatchForProductId(null);
-                          } else {
-                            setEditingBatchKey(null);
-                            setAddingBatchForProductId(item.id);
-                            setNewBatchDraft({
-                              fecha_vencimiento: '',
-                              cantidad: '',
-                              ubicacion: 'SEDILE',
-                              lote: ''
-                            });
-                          }
-                        }}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 ${
-                          isAddingHere
-                            ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            : 'bg-purple-600 hover:bg-purple-500 text-white shadow-xs'
-                        }`}
-                      >
-                        {isAddingHere ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-                        <span>{isAddingHere ? 'Cancelar' : (batches.length === 0 ? 'Ingresar fecha' : 'Agregar lote')}</span>
-                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isAddingHere) {
+                              setAddingBatchForProductId(null);
+                            } else {
+                              setEditingBatchKey(null);
+                              setAddingBatchForProductId(item.id);
+                              setNewBatchDraft({
+                                fecha_vencimiento: '',
+                                cantidad: '',
+                                ubicacion: 'SEDILE',
+                                lote: ''
+                              });
+                            }
+                          }}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer active:scale-95 ${
+                            isAddingHere
+                              ? 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                              : 'bg-purple-600 hover:bg-purple-500 text-white shadow-xs'
+                          }`}
+                        >
+                          {isAddingHere ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                          <span>{isAddingHere ? 'Cancelar' : (batches.length === 0 ? 'Ingresar fecha' : 'Agregar lote')}</span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Formulario Inline para Agregar Nuevo Lote */}
-                  {isAddingHere && (
+                  {/* Formulario Inline para Agregar Nuevo Lote (Solo Admin) */}
+                  {isAdmin && isAddingHere && (
                     <form
                       onSubmit={(e) => {
                         e.preventDefault();
@@ -6318,7 +6353,7 @@ export default function App() {
                     <div className="border-t border-slate-100 bg-slate-50/70 px-3.5 sm:px-4 py-2.5 flex flex-col gap-2">
                       {batches.map((batch, idx) => {
                         const status = getExpiryStatus(batch.fecha_vencimiento);
-                        const isEditingThis = editingBatchKey?.productId === item.id && editingBatchKey?.batchId === batch.id;
+                        const isEditingThis = isAdmin && editingBatchKey?.productId === item.id && editingBatchKey?.batchId === batch.id;
 
                         if (isEditingThis) {
                           return (
@@ -6437,35 +6472,37 @@ export default function App() {
                               )}
                             </div>
 
-                            {/* Acciones por Lote */}
-                            <div className="flex items-center justify-end gap-1.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setAddingBatchForProductId(null);
-                                  setEditingBatchKey({ productId: item.id, batchId: batch.id });
-                                  setEditBatchDraft({
-                                    fecha_vencimiento: batch.fecha_vencimiento,
-                                    cantidad: batch.cantidad > 0 ? String(batch.cantidad) : '',
-                                    ubicacion: batch.ubicacion,
-                                    lote: batch.lote || ''
-                                  });
-                                }}
-                                className="p-1.5 rounded-lg bg-slate-50 hover:bg-purple-50 text-slate-500 hover:text-purple-700 border border-slate-200 transition-colors cursor-pointer"
-                                title="Editar este lote"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteExpiryBatch(item.id, batch.id)}
-                                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer"
-                                title="Eliminar lote (agotado o retirado)"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                <span className="hidden sm:inline">Agotado</span>
-                              </button>
-                            </div>
+                            {/* Acciones por Lote (Solo Admin) */}
+                            {isAdmin && (
+                              <div className="flex items-center justify-end gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAddingBatchForProductId(null);
+                                    setEditingBatchKey({ productId: item.id, batchId: batch.id });
+                                    setEditBatchDraft({
+                                      fecha_vencimiento: batch.fecha_vencimiento,
+                                      cantidad: batch.cantidad > 0 ? String(batch.cantidad) : '',
+                                      ubicacion: batch.ubicacion,
+                                      lote: batch.lote || ''
+                                    });
+                                  }}
+                                  className="p-1.5 rounded-lg bg-slate-50 hover:bg-purple-50 text-slate-500 hover:text-purple-700 border border-slate-200 transition-colors cursor-pointer"
+                                  title="Editar este lote"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteExpiryBatch(item.id, batch.id)}
+                                  className="flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold transition-colors cursor-pointer"
+                                  title="Eliminar lote (agotado o retirado)"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span className="hidden sm:inline">Agotado</span>
+                                </button>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -6549,30 +6586,30 @@ export default function App() {
               )}
             </div>
 
-            {/* Pestañas de Navegación del Administrador */}
-            {isAdmin && (
-              <div className="flex bg-slate-900/40 p-0.5 rounded-xl border border-slate-700/50">
-                <button
-                  onClick={() => {
-                    setViewMode('table');
-                    setIsGlobalEditMode(false);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    viewMode === 'table'
-                      ? 'bg-purple-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
-                  }`}
-                  title="Ver tabla de stock de bodega"
-                >
-                  <Clipboard className="w-3.5 h-3.5" />
-                  <span>Inventario</span>
-                </button>
+            {/* Pestañas de Navegación (Inventario y Fechas de Vencimiento públicas; Estadísticas solo Admin) */}
+            <div className="flex flex-wrap bg-slate-900/40 p-0.5 rounded-xl border border-slate-700/50">
+              <button
+                onClick={() => {
+                  setViewMode('table');
+                  setIsGlobalEditMode(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === 'table'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
+                }`}
+                title="Ver tabla de stock de bodega"
+              >
+                <Clipboard className="w-3.5 h-3.5" />
+                <span>Inventario</span>
+              </button>
+              {isAdmin && (
                 <button
                   onClick={() => {
                     setViewMode('analytics');
                     setIsGlobalEditMode(false);
                   }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     viewMode === 'analytics'
                       ? 'bg-purple-600 text-white shadow-sm'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
@@ -6582,23 +6619,23 @@ export default function App() {
                   <TrendingUp className="w-3.5 h-3.5" />
                   <span>Estadísticas</span>
                 </button>
-                <button
-                  onClick={() => {
-                    setViewMode('vencimientos');
-                    setIsGlobalEditMode(false);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    viewMode === 'vencimientos'
-                      ? 'bg-purple-600 text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
-                  }`}
-                  title="Gestión de Fechas de Vencimiento y múltiples lotes (FEFO)"
-                >
-                  <Calendar className="w-3.5 h-3.5" />
-                  <span>Gestión de Fechas de Vencimiento</span>
-                </button>
-              </div>
-            )}
+              )}
+              <button
+                onClick={() => {
+                  setViewMode('vencimientos');
+                  setIsGlobalEditMode(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  viewMode === 'vencimientos'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/40'
+                }`}
+                title="Gestión de Fechas de Vencimiento y múltiples lotes (FEFO)"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Fechas de Vencimiento</span>
+              </button>
+            </div>
 
             {/* Admin Switcher Button */}
             {isAdmin ? (
@@ -6664,7 +6701,7 @@ export default function App() {
           </div>
         )}
 
-        {viewMode === 'analytics' ? (
+        {viewMode === 'analytics' && isAdmin ? (
           renderAnalyticsView()
         ) : viewMode === 'vencimientos' ? (
           renderVencimientosView()
