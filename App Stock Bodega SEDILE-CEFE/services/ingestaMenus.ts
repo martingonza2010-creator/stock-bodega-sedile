@@ -151,6 +151,7 @@ const buildDesayunoOnceItems = (
   panQty = '70 GR',
   postre?: IngestaFoodTemplate
 ): IngestaFoodTemplate[] => {
+  const edulcoranteQty = /^\s*1\b/.test(edulcorante) ? '1 UNID' : '2 UNID';
   const items: IngestaFoodTemplate[] = [
     {
       name: porcionLiquida,
@@ -162,7 +163,7 @@ const buildDesayunoOnceItems = (
       name: edulcorante,
       category: 'Edulcorantes',
       suggestedUnit: 'UNID',
-      defaultQuantity: '2 UNID',
+      defaultQuantity: edulcoranteQty,
     },
     {
       name: porcionSolida,
@@ -1036,6 +1037,278 @@ const PAPILLA_DIAB_CENA_POSTRE: [string, string][] = [
 // ============================================================================
 // REGÍMENES EXPORTADOS (Sección Adultos y preparado para Sección Pediatría)
 // ============================================================================
+interface PediatricMainMealTuple {
+  ensalada: string;
+  fondo: string;
+  acomp: string;
+  postre: string;
+}
+
+const buildPediatricMainMealItems = (
+  meal: PediatricMainMealTuple
+): IngestaFoodTemplate[] => {
+  const items: IngestaFoodTemplate[] = [
+    {
+      name: meal.ensalada,
+      category: 'Ensalada',
+      suggestedUnit: 'GR',
+      defaultQuantity: '100 GR',
+    },
+    {
+      name: meal.fondo,
+      category: 'Plato de fondo',
+      suggestedUnit: 'GR',
+      defaultQuantity: '50 GR',
+    },
+  ];
+
+  if (meal.acomp.trim() !== '') {
+    items.push({
+      name: meal.acomp,
+      category: 'Acompañamiento',
+      suggestedUnit: 'GR',
+      defaultQuantity: '100 GR',
+    });
+  }
+
+  items.push(buildDessertOrSnackItem(meal.postre, 'Postre'));
+  return items;
+};
+
+// ============================================================================
+// SECCIÓN PEDIATRÍA — DATOS DE MINUTAS (15 DÍAS)
+// ============================================================================
+
+// Lactante Menor y Lactante Mayor (Papilla / Papilla Chancado = 200 CC)
+const LACTANTE_ALMUERZO_PAPILLA = [
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de vacuno, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de vacuno, verduras y fideos',
+  'Sopa puré de pollo, verduras y arroz',
+  'Sopa puré de vacuno, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+];
+
+const LACTANTE_CENA_PAPILLA = [
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de pollo, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pavo, verduras y sémola',
+  'Sopa puré de vacuno, verduras y fideos',
+  'Sopa puré de pollo, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+  'Sopa puré de pavo, verduras y fideos',
+  'Sopa puré de vacuno, verduras y arroz',
+  'Sopa puré de pollo, verduras y sémola',
+];
+
+const LACTANTE_MAYOR_ALMUERZO_POSTRE = [
+  'Macedonia de frutas',
+  'Fruta natural picada',
+  'Fruta natural picada',
+  'Fruta natural rallada',
+  'Macedonia de frutas',
+  'Fruta natural rallada',
+  'Macedonia de frutas',
+  'Fruta natural picada',
+  'Macedonia de frutas',
+  'Fruta natural rallada',
+  'Macedonia de frutas',
+  'Fruta natural picada',
+  'Macedonia de frutas',
+  'Fruta natural rallada',
+  'Fruta natural picada',
+];
+
+const LACTANTE_MAYOR_CENA_POSTRE = [
+  'Fruta natural rallada',
+  'Puré de frutas',
+  'Macedonia de frutas',
+  'Fruta natural rallada',
+  'Puré de frutas',
+  'Macedonia de frutas',
+  'Fruta natural rallada',
+  'Puré de frutas',
+  'Macedonia',
+  'Fruta natural picada cocida',
+  'Puré de frutas',
+  'Macedonia',
+  'Fruta natural rallada',
+  'Puré de frutas',
+  'Fruta natural picada cocida',
+];
+
+// Preescolar Liviano y Escolar Liviano
+const PED_LIVIANO_DESAYUNO_AGREGADOS = [
+  'Quesillo',
+  'Pasta de clara',
+  'Manjar',
+  'Pasta de ave',
+  'Mermelada',
+  'Quesillo',
+  'Dulce de membrillo',
+  'Manjar',
+  'Miel',
+  'Mermelada',
+  'Dulce de membrillo',
+  'Pasta de ave',
+  'Quesillo',
+  'Pasta de clara',
+  'Miel',
+];
+
+const PED_LIVIANO_ONCE_AGREGADOS = [
+  'Manjar',
+  'Mermelada',
+  'Pasta de clara',
+  'Miel',
+  'Pasta de clara',
+  'Manjar',
+  'Pasta de ave',
+  'Quesillo',
+  'Dulce de membrillo',
+  'Pasta de clara',
+  'Quesillo',
+  'Manjar',
+  'Miel',
+  'Dulce de membrillo',
+  'Pasta de ave',
+];
+
+const PREESCOLAR_LIVIANO_ALMUERZO: PediatricMainMealTuple[] = [
+  { ensalada: 'Betarraga porotos verdes', fondo: 'Asado de vacuno', acomp: 'Fideos en salsa', postre: 'Compota de fruta' },
+  { ensalada: 'Zanahoria acelga', fondo: 'Pechuga de pollo al jugo', acomp: 'Verduras al vapor', postre: 'Compota mixta' },
+  { ensalada: 'Zapallo italiano betarraga', fondo: 'Croqueta de vacuno', acomp: 'Papas asadas', postre: 'Jalea con fruta' },
+  { ensalada: 'Apio porotos verdes', fondo: 'Pechuga de pavo al jugo', acomp: 'Puré de papas', postre: 'Compota de fruta' },
+  { ensalada: 'Acelga zanahoria', fondo: 'Varitas de merluza', acomp: 'Arroz al cilantro', postre: 'Jalea con fruta' },
+  { ensalada: 'Betarraga porotos verdes', fondo: 'Pastel de zapallo italiano', acomp: '', postre: 'Macedonia cocida' },
+  { ensalada: 'Espinaca porotos verdes', fondo: 'Vacuno mechado', acomp: 'Arroz eneldo', postre: 'Jalea con fruta' },
+  { ensalada: 'Apio zanahoria', fondo: 'Pechuga de pollo a la naranja', acomp: 'Fideos al perejil', postre: 'Compota de fruta' },
+  { ensalada: 'Acelga betarraga', fondo: 'Asado alemán de vacuno', acomp: 'Bouquetier de verduras', postre: 'Jalea con fruta' },
+  { ensalada: 'Apio porotos verdes', fondo: 'Pechuga de pollo con salsa a las finas hierbas', acomp: 'Arroz blanco', postre: 'Compota mixta' },
+  { ensalada: 'Zanahoria zapallo italiano', fondo: 'Varitas de merluza', acomp: 'Puré de papas', postre: 'Jalea tropical' },
+  { ensalada: 'Apio betarraga', fondo: 'Asado de vacuno', acomp: 'Arroz graneado', postre: 'Compota de fruta' },
+  { ensalada: 'Porotos verdes espinaca', fondo: 'Pechuga de pollo al limón', acomp: 'Fideos', postre: 'Jalea con fruta' },
+  { ensalada: 'Acelga zapallo italiano', fondo: 'Strogonoff de vacuno', acomp: 'Puré de papas', postre: 'Macedonia de fruta' },
+  { ensalada: 'Espinaca zanahoria', fondo: 'Pavo al jugo', acomp: 'Arroz perla', postre: 'Fruta natural' },
+];
+
+const ESCOLAR_LIVIANO_ALMUERZO: PediatricMainMealTuple[] =
+  PREESCOLAR_LIVIANO_ALMUERZO.map((meal, idx) => {
+    if (idx === 4) {
+      return { ...meal, fondo: 'Varitas de pescado', postre: 'Durazno al jugo' };
+    }
+    if (idx === 10) {
+      return { ...meal, fondo: 'Varitas de pescado' };
+    }
+    return meal;
+  });
+
+const PED_LIVIANO_CENA: PediatricMainMealTuple[] = [
+  { ensalada: 'Acelga zapallo italiano', fondo: 'Pechuga de pavo a la naranja', acomp: 'Flan de zanahoria', postre: 'Jalea con fruta' },
+  { ensalada: 'Apio porotos verdes', fondo: 'Pastel de papas', acomp: '', postre: 'Durazno al jugo' },
+  { ensalada: 'Porotos verdes espinaca', fondo: 'Filetito de pollo al jugo', acomp: 'Arroz perla', postre: 'Macedonia cocida' },
+  { ensalada: 'Betarraga zapallo italiano', fondo: 'Salsa de carne', acomp: 'Fideos', postre: 'Compota mixta' },
+  { ensalada: 'Apio porotos verdes', fondo: 'Pechuga de pollo asada', acomp: 'Panaché de verduras', postre: 'Jalea tropical' },
+  { ensalada: 'Acelga zanahoria', fondo: 'Pavo a la naranja', acomp: 'Tortilla de verduras', postre: 'Compota de fruta' },
+  { ensalada: 'Betarraga zapallo italiano', fondo: 'Varitas de pescado', acomp: 'Puré de papas', postre: 'Macedonia cocida' },
+  { ensalada: 'Espinaca porotos verdes', fondo: 'Vacuno al jugo', acomp: 'Arroz árabe', postre: 'Compota mixta' },
+  { ensalada: 'Zanahoria zapallo italiano', fondo: 'Pechuga de pavo en su salsa', acomp: 'Fideos atomatados', postre: 'Macedonia cocida' },
+  { ensalada: 'Acelga betarraga', fondo: 'Vacuno en salsa', acomp: 'Panaché de verduras', postre: 'Compota de fruta' },
+  { ensalada: 'Espinaca porotos verdes', fondo: 'Primavera de pollo', acomp: 'Fideos', postre: 'Durazno al jugo' },
+  { ensalada: 'Zapallo italiano acelga', fondo: 'Pechuga de pavo con salsa a las finas hierbas', acomp: 'Papas al perejil', postre: 'Macedonia cocida' },
+  { ensalada: 'Apio zanahoria', fondo: 'Ragout de vacuno', acomp: 'Guiso de zapallo italiano', postre: 'Jalea' },
+  { ensalada: 'Betarraga espinaca', fondo: 'Ragout de pollo', acomp: 'Fideos', postre: 'Durazno al jugo' },
+  { ensalada: 'Zapallo italiano apio', fondo: 'Pechuga de pollo al limón', acomp: 'Guiso de porotos verdes', postre: 'Jalea con fruta' },
+];
+
+// Preescolar Común y Escolar Común
+const PED_COMUN_DESAYUNO_AGREGADOS = [
+  'Jamón de ave',
+  'Manjar',
+  'Quesillo',
+  'Mermelada',
+  'Huevo revuelto',
+  'Queso',
+  'Manjar',
+  'Jamón de ave',
+  'Miel',
+  'Quesillo',
+  'Mermelada',
+  'Manjar',
+  'Jamón de ave',
+  'Queso',
+  'Huevo revuelto',
+];
+
+const PED_COMUN_ONCE_AGREGADOS = [
+  'Quesillo',
+  'Jamón de ave',
+  'Huevo revuelto',
+  'Miel',
+  'Manjar',
+  'Mermelada',
+  'Dulce de membrillo',
+  'Huevo revuelto',
+  'Mermelada',
+  'Queso',
+  'Jamón de ave',
+  'Mermelada',
+  'Queso',
+  'Jamón de ave',
+  'Mermelada',
+];
+
+const PED_COMUN_ALMUERZO: PediatricMainMealTuple[] = [
+  { ensalada: 'Betarraga lechuga', fondo: 'Vacuno mechado', acomp: 'Fideos atomatados', postre: 'Fruta natural' },
+  { ensalada: 'Zanahoria porotos verdes', fondo: 'Pechuga de pollo al jugo', acomp: 'Verduras salteadas', postre: 'Compota mixta' },
+  { ensalada: 'Repollo choclo', fondo: 'Varitas de merluza', acomp: 'Fideos', postre: 'Fruta natural' },
+  { ensalada: 'Lechuga zanahoria', fondo: 'Pechuga de pavo al jugo', acomp: 'Puré de papas', postre: 'Macedonia de fruta natural' },
+  { ensalada: 'Tomate repollo', fondo: 'Ragout de vacuno', acomp: 'Arroz graneado', postre: 'Fruta natural' },
+  { ensalada: 'Porotos verdes betarraga', fondo: 'Porotos con pilco', acomp: '', postre: 'Compota de fruta' },
+  { ensalada: 'Zapallo italiano apio', fondo: 'Croquetas de vacuno', acomp: 'Panaché de verduras', postre: 'Jalea con fruta' },
+  { ensalada: 'Choclo repollo', fondo: 'Pechuga de pollo asada', acomp: 'Fideos al perejil', postre: 'Fruta natural' },
+  { ensalada: 'Pepino con perejil tomate', fondo: 'Asado alemán de vacuno', acomp: 'Bouquetier de verduras', postre: 'Jalea con fruta' },
+  { ensalada: 'Betarraga con zanahoria', fondo: 'Porotos con mazamorra', acomp: '', postre: 'Fruta natural' },
+  { ensalada: 'Tomate cebolla', fondo: 'Varitas de merluza', acomp: 'Puré de papas', postre: 'Macedonia de fruta natural' },
+  { ensalada: 'Zanahoria choclo', fondo: 'Pulpa de cerdo asada', acomp: 'Arroz graneado', postre: 'Compota de fruta' },
+  { ensalada: 'Tomate repollo', fondo: 'Lentejas parmesanas', acomp: '', postre: 'Fruta natural' },
+  { ensalada: 'Betarraga choclo', fondo: 'Ragout de pollo', acomp: 'Puré de papas', postre: 'Compota de fruta' },
+  { ensalada: 'Porotos verdes tomate', fondo: 'Pavo arvejado', acomp: 'Arroz perla', postre: 'Macedonia de fruta natural' },
+];
+
+const PED_COMUN_CENA: PediatricMainMealTuple[] = [
+  { ensalada: 'Choclo pepino', fondo: 'Pechuga de pavo asada', acomp: 'Guiso de verduras', postre: 'Compota de fruta cocida' },
+  { ensalada: 'Tomate apio', fondo: 'Pastel de papas', acomp: '', postre: 'Jalea tropical' },
+  { ensalada: 'Acelga betarraga', fondo: 'Filetes de pollo al jugo', acomp: 'Arroz a la jardinera', postre: 'Macedonia fruta' },
+  { ensalada: 'Pepino con perejil y zapallo italiano', fondo: 'Salsa italiana', acomp: 'Fideos', postre: 'Compota mixta' },
+  { ensalada: 'Apio zanahoria', fondo: 'Pechuga de pollo asada', acomp: 'Panaché de verduras', postre: 'Jalea tropical' },
+  { ensalada: 'Lechuga pepino', fondo: 'Lasaña boloñesa', acomp: '', postre: 'Macedonia de fruta natural' },
+  { ensalada: 'Tomate zanahoria', fondo: 'Ragout de pollo', acomp: 'Arroz piamontesa', postre: 'Fruta natural' },
+  { ensalada: 'Betarraga acelga', fondo: 'Vacuno al jugo', acomp: 'Budín de verduras', postre: 'Compota mixta' },
+  { ensalada: 'Repollo pepino', fondo: 'Pulpa de cerdo al horno', acomp: 'Puré de papas', postre: 'Macedonia de fruta natural' },
+  { ensalada: 'Tomate apio', fondo: 'Pechuga de pollo arvejada', acomp: 'Arroz blanco', postre: 'Compota mixta' },
+  { ensalada: 'Pepino lechuga', fondo: 'Goulash de vacuno', acomp: 'Fideos', postre: 'Fruta natural' },
+  { ensalada: 'Zapallo italiano apio', fondo: 'Pechuga de pavo al horno', acomp: 'Papas doradas', postre: 'Macedonia de fruta natural' },
+  { ensalada: 'Zanahoria con porotos verdes', fondo: 'Bistec de vacuno', acomp: 'Arroz primavera', postre: 'Compota de fruta' },
+  { ensalada: 'Zapallo italiano apio', fondo: 'Croqueta de vacuno', acomp: 'Fideos', postre: 'Jalea con fruta' },
+  { ensalada: 'Acelga pepino', fondo: 'Tomaticán de vacuno', acomp: 'Papas doradas', postre: 'Jalea con fruta' },
+];
+
 export const INGESTA_REGIMES: IngestaRegime[] = [
   {
     id: 'regimen-comun',
@@ -1555,6 +1828,194 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
         },
       ],
     }),
+  },
+
+  // ==========================================================================
+  // SECCIÓN PEDIATRÍA (6 Regímenes)
+  // ==========================================================================
+  {
+    id: 'ped-lactante-menor',
+    section: 'pediatria',
+    name: 'Régimen Lactante Menor',
+    shortDescription:
+      'Papilla (sopa puré 200 cc) + puré de frutas en Almuerzo y Cena, más Colación AM de puré de frutas.',
+    hasColacionAM: true,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        colacion_am: [
+          {
+            name: 'Puré de frutas',
+            category: 'Colación AM',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        almuerzo: buildPapillaMealItems(
+          LACTANTE_ALMUERZO_PAPILLA[i],
+          'Puré de frutas',
+          '100 GR'
+        ),
+        cena: buildPapillaMealItems(
+          LACTANTE_CENA_PAPILLA[i],
+          'Puré de frutas',
+          '100 GR'
+        ),
+      },
+    })),
+  },
+  {
+    id: 'ped-lactante-mayor',
+    section: 'pediatria',
+    name: 'Régimen Lactante Mayor',
+    shortDescription:
+      'Papilla chancada (200 cc) + fruta natural/macedonia/puré en Almuerzo y Cena, más Colación AM de puré de frutas.',
+    hasColacionAM: true,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        colacion_am: [
+          {
+            name: 'Puré de frutas',
+            category: 'Colación AM',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        almuerzo: buildPapillaMealItems(
+          `${LACTANTE_ALMUERZO_PAPILLA[i]} (chancado)`,
+          LACTANTE_MAYOR_ALMUERZO_POSTRE[i],
+          '100 GR'
+        ),
+        cena: buildPapillaMealItems(
+          `${LACTANTE_CENA_PAPILLA[i]} (chancado)`,
+          LACTANTE_MAYOR_CENA_POSTRE[i],
+          '100 GR'
+        ),
+      },
+    })),
+  },
+  {
+    id: 'ped-preescolar-liviano',
+    section: 'pediatria',
+    name: 'Régimen Preescolar Liviano',
+    shortDescription:
+      'Minuta pediátrica liviana de 4 tiempos con leche 0% MG, 1 sachet azúcar y pan blanco 30 gr, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Leche en polvo 0% MG',
+          '1 azúcar sachet',
+          'Pan blanco',
+          PED_LIVIANO_DESAYUNO_AGREGADOS[i],
+          '30 GR'
+        ),
+        almuerzo: buildPediatricMainMealItems(PREESCOLAR_LIVIANO_ALMUERZO[i]),
+        once: buildDesayunoOnceItems(
+          'Leche en polvo 0% MG',
+          '1 azúcar sachet',
+          'Pan blanco',
+          PED_LIVIANO_ONCE_AGREGADOS[i],
+          '30 GR'
+        ),
+        cena: buildPediatricMainMealItems(PED_LIVIANO_CENA[i]),
+      },
+    })),
+  },
+  {
+    id: 'ped-escolar-liviano',
+    section: 'pediatria',
+    name: 'Régimen Escolar Liviano',
+    shortDescription:
+      'Minuta escolar liviana de 4 tiempos con leche 0% MG, 2 sachet azúcar y pan blanco 70 gr, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Leche en polvo 0% MG',
+          '2 azúcar sachet',
+          'Pan blanco',
+          PED_LIVIANO_DESAYUNO_AGREGADOS[i],
+          '70 GR'
+        ),
+        almuerzo: buildPediatricMainMealItems(ESCOLAR_LIVIANO_ALMUERZO[i]),
+        once: buildDesayunoOnceItems(
+          'Leche en polvo 0% MG',
+          '2 azúcar sachet',
+          'Pan blanco',
+          PED_LIVIANO_ONCE_AGREGADOS[i],
+          '70 GR'
+        ),
+        cena: buildPediatricMainMealItems(PED_LIVIANO_CENA[i]),
+      },
+    })),
+  },
+  {
+    id: 'ped-preescolar-comun',
+    section: 'pediatria',
+    name: 'Régimen Preescolar Común',
+    shortDescription:
+      'Minuta preescolar común de 4 tiempos con leche 12% MG, 1 sachet azúcar y pan blanco 30 gr, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Leche en polvo 12% MG',
+          '1 azúcar sachet',
+          'Pan blanco',
+          PED_COMUN_DESAYUNO_AGREGADOS[i],
+          '30 GR'
+        ),
+        almuerzo: buildPediatricMainMealItems(PED_COMUN_ALMUERZO[i]),
+        once: buildDesayunoOnceItems(
+          'Leche en polvo 12% MG',
+          '1 azúcar sachet',
+          'Pan blanco',
+          PED_COMUN_ONCE_AGREGADOS[i],
+          '30 GR'
+        ),
+        cena: buildPediatricMainMealItems(PED_COMUN_CENA[i]),
+      },
+    })),
+  },
+  {
+    id: 'ped-escolar-comun',
+    section: 'pediatria',
+    name: 'Régimen Escolar Común',
+    shortDescription:
+      'Minuta escolar común de 4 tiempos con leche 12% MG, 2 sachet azúcar y pan blanco 50 gr, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Leche en polvo 12% MG',
+          '2 azúcar sachet',
+          'Pan blanco',
+          PED_COMUN_DESAYUNO_AGREGADOS[i],
+          '50 GR'
+        ),
+        almuerzo: buildPediatricMainMealItems(PED_COMUN_ALMUERZO[i]),
+        once: buildDesayunoOnceItems(
+          'Leche en polvo 12% MG',
+          '2 azúcar sachet',
+          'Pan blanco',
+          PED_COMUN_ONCE_AGREGADOS[i],
+          '50 GR'
+        ),
+        cena: buildPediatricMainMealItems(PED_COMUN_CENA[i]),
+      },
+    })),
   },
 ];
 
