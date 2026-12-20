@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { supabase, isConfigured } from './services/supabase';
 import { Toast, ToastType } from './components/Toast';
+import { ControlesIngestaPage } from './components/ControlesIngestaPage';
 import { LOGO_DATA_URL } from './services/logoData';
 
 // Polyfill seguro de ctx.roundRect para navegadores Chrome/Edge antiguos (PCs hospitalarios)
@@ -1004,6 +1005,9 @@ export default function App() {
   const [showPegModal, setShowPegModal] = useState(false);
   const [showPegPinModal, setShowPegPinModal] = useState(false);
   const [pegPin, setPegPin] = useState('');
+  const [showIngestaPage, setShowIngestaPage] = useState(false);
+  const [showIngestaPinModal, setShowIngestaPinModal] = useState(false);
+  const [ingestaPin, setIngestaPin] = useState('');
   const [editingPeg, setEditingPeg] = useState<PegDelivery | null>(null);
   const [showPegHelp, setShowPegHelp] = useState(false);
   
@@ -1096,6 +1100,19 @@ export default function App() {
     } else {
       showToast("Clave incorrecta. Acceso denegado.", "error");
       setPegPin('');
+    }
+  };
+
+  const handleVerifyIngestaPin = () => {
+    if (ingestaPin === '0000') {
+      setShowIngestaPinModal(false);
+      setIngestaPin('');
+      setShowIngestaPage(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast("Acceso a Controles de Ingesta autorizado", "success");
+    } else {
+      showToast("Clave incorrecta. Acceso denegado.", "error");
+      setIngestaPin('');
     }
   };
 
@@ -6517,6 +6534,27 @@ export default function App() {
     );
   };
 
+  if (showIngestaPage) {
+    return (
+      <>
+        {toast && (
+          <Toast
+            message={toast.message}
+            type={toast.type}
+            onClose={() => setToast(null)}
+          />
+        )}
+        <ControlesIngestaPage
+          onExit={() => {
+            setShowIngestaPage(false);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          showToast={showToast}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col antialiased">
       {/* Toast Alert */}
@@ -8920,9 +8958,9 @@ export default function App() {
         </div>
       )}
 
-      {/* --- BOTÓN ESTÁTICO: ENTREGA DE PEG - PEDIATRÍA --- */}
-      {!isAdmin && (
-        <div className="max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 pb-8 sm:px-6 lg:px-8 flex justify-center mt-6">
+      {/* --- BOTONES ESTÁTICOS: ENTREGA DE PEG - PEDIATRÍA Y CONTROLES DE INGESTA --- */}
+      <div className="max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 pb-8 sm:px-6 lg:px-8 flex flex-wrap items-center justify-center gap-3 sm:gap-4 mt-6">
+        {!isAdmin && (
           <button
             onClick={() => setShowPegPinModal(true)}
             className="flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-500 hover:to-indigo-600 text-white text-xs font-black uppercase tracking-wider rounded-2xl shadow-md border border-purple-400/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
@@ -8931,6 +8969,58 @@ export default function App() {
             <Heart className="w-4 h-4 fill-current text-purple-200 shrink-0" />
             <span>Entrega de PEG - Pediatría</span>
           </button>
+        )}
+        <button
+          onClick={() => setShowIngestaPinModal(true)}
+          className="flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white text-xs font-black uppercase tracking-wider rounded-2xl shadow-md border border-emerald-400/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+          title="Abrir módulo de Controles de Ingesta y minutas hospitalarias"
+        >
+          <FileText className="w-4 h-4 text-emerald-100 shrink-0" />
+          <span>Controles de ingesta</span>
+        </button>
+      </div>
+
+      {/* --- MODAL CLAVE DE ACCESO CONTROLES DE INGESTA --- */}
+      {showIngestaPinModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-slate-200 p-6 flex flex-col gap-4 animate-scale-in text-center">
+            <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 mx-auto">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="font-black text-lg text-slate-800">Controles de Ingesta</h3>
+              <p className="text-xs text-slate-400 mt-1 font-medium">Ingresa la clave para acceder a las minutas hospitalarias.</p>
+            </div>
+            <input
+              type="password"
+              placeholder="Clave de 4 dígitos"
+              maxLength={4}
+              value={ingestaPin}
+              onChange={(e) => setIngestaPin(e.target.value)}
+              className="w-full px-4 py-3 border border-slate-200 rounded-xl font-bold text-center text-slate-700 tracking-widest text-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleVerifyIngestaPin();
+              }}
+              autoFocus
+            />
+            <div className="flex gap-2 mt-2">
+              <button
+                onClick={() => {
+                  setShowIngestaPinModal(false);
+                  setIngestaPin('');
+                }}
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-bold transition-all cursor-pointer border-none"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleVerifyIngestaPin}
+                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer border-none"
+              >
+                Ingresar
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
