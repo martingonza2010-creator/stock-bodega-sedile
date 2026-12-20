@@ -75,8 +75,11 @@ export interface IngestaDayMenu {
   meals: Partial<Record<MealSlotKey, IngestaFoodTemplate[]>>;
 }
 
+export type IngestaSection = 'adultos' | 'pediatria';
+
 export interface IngestaRegime {
   id: string;
+  section: IngestaSection;
   name: string;
   shortDescription: string;
   hasColacionAM: boolean;
@@ -92,11 +95,14 @@ const buildDessertOrSnackItem = (
 ): IngestaFoodTemplate => {
   const lower = rawName.toLowerCase();
 
-  // Frutas naturales, macedonias, compotas y frutas al jugo -> 100 GR
+  // Frutas naturales, macedonias, compotas, purés de fruta y frutas al jugo -> 100 GR
   const isFruitPortion =
     lower.includes('fruta natural') ||
+    lower.includes('fruta picada') ||
     lower.includes('macedonia') ||
     lower.includes('compota') ||
+    lower.includes('puré de fruta') ||
+    lower.includes('pure de fruta') ||
     lower.includes('piña al jugo') ||
     lower.includes('durazno al jugo');
 
@@ -141,32 +147,113 @@ const buildDesayunoOnceItems = (
   porcionLiquida: string,
   edulcorante: string,
   porcionSolida: string,
-  agregado: string
+  agregado: string,
+  panQty = '70 GR',
+  postre?: IngestaFoodTemplate
+): IngestaFoodTemplate[] => {
+  const items: IngestaFoodTemplate[] = [
+    {
+      name: porcionLiquida,
+      category: 'Porción líquida',
+      suggestedUnit: 'CC',
+      defaultQuantity: '200 CC',
+    },
+    {
+      name: edulcorante,
+      category: 'Edulcorantes',
+      suggestedUnit: 'UNID',
+      defaultQuantity: '2 UNID',
+    },
+    {
+      name: porcionSolida,
+      category: 'Porción sólida',
+      suggestedUnit: 'GR',
+      defaultQuantity: panQty,
+    },
+    {
+      name: agregado,
+      category: 'Agregado',
+      suggestedUnit: 'GR',
+      defaultQuantity: '50 GR',
+    },
+  ];
+  if (postre) {
+    items.push(postre);
+  }
+  return items;
+};
+
+interface ControlledMealTuple {
+  entrada: string; // Ensalada o sopa (se detecta automáticamente 200 CC si es sopa/consomé/crema, 100 GR si es ensalada)
+  fondo: string;
+  acomp: string;
+  acompQty?: string;
+  postre: string;
+  postreQty?: string;
+}
+
+const isSoupOrBroth = (name: string): boolean => {
+  const l = name.toLowerCase();
+  return l.includes('consomé') || l.includes('consome') || l.includes('sopa') || l.includes('crema');
+};
+
+const makeFoodItem = (
+  name: string,
+  category: string,
+  qty?: string
+): IngestaFoodTemplate => {
+  if (qty) {
+    const suggestedUnit: SuggestedUnit = /cc/i.test(qty) ? 'CC' : /gr/i.test(qty) ? 'GR' : '';
+    return { name, category, suggestedUnit, defaultQuantity: qty };
+  }
+  return buildDessertOrSnackItem(name, category);
+};
+
+const buildControlledMealItems = (
+  meal: ControlledMealTuple,
+  proteinQty = '50 GR'
+): IngestaFoodTemplate[] => {
+  const entradaIsSoup = isSoupOrBroth(meal.entrada);
+  const items: IngestaFoodTemplate[] = [
+    {
+      name: meal.entrada,
+      category: entradaIsSoup ? 'Sopa' : 'Ensalada',
+      suggestedUnit: entradaIsSoup ? 'CC' : 'GR',
+      defaultQuantity: entradaIsSoup ? '200 CC' : '100 GR',
+    },
+    {
+      name: meal.fondo,
+      category: 'Plato de fondo',
+      suggestedUnit: 'GR',
+      defaultQuantity: proteinQty,
+    },
+  ];
+
+  if (meal.acomp.trim() !== '') {
+    items.push({
+      name: meal.acomp,
+      category: 'Acompañamiento',
+      suggestedUnit: 'GR',
+      defaultQuantity: meal.acompQty || '100 GR',
+    });
+  }
+
+  items.push(makeFoodItem(meal.postre, 'Postre', meal.postreQty));
+  return items;
+};
+
+const buildPapillaMealItems = (
+  papillaName: string,
+  postreName: string,
+  postreQty?: string
 ): IngestaFoodTemplate[] => [
   {
-    name: porcionLiquida,
-    category: 'Porción líquida',
+    name: papillaName,
+    category: 'Papilla',
     suggestedUnit: 'CC',
     defaultQuantity: '200 CC',
   },
-  {
-    name: edulcorante,
-    category: 'Edulcorantes',
-    suggestedUnit: 'UNID',
-    defaultQuantity: '2 UNID',
-  },
-  {
-    name: porcionSolida,
-    category: 'Porción sólida',
-    suggestedUnit: 'GR',
-    defaultQuantity: '70 GR',
-  },
-  {
-    name: agregado,
-    category: 'Agregado',
-    suggestedUnit: 'GR',
-    defaultQuantity: '50 GR',
-  },
+  makeFoodItem(postreName, 'Postre', postreQty),
 ];
 
 const buildMainMealItems = (
@@ -608,11 +695,351 @@ const HIPERCALORICO_COLACION_PM = [
 ];
 
 // ============================================================================
-// REGÍMENES EXPORTADOS
+// 6. RÉGIMEN HIPOGLUCÍDICO (Con Colación AM y Colación PM)
+// ============================================================================
+const DIABETICO_DESAYUNO_AGREGADOS = [
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Quesillo',
+  'Pasta de ave',
+  'Jamón de pavo',
+  'Quesillo',
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Pasta de clara',
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Pasta de ave',
+  'Mermelada diet',
+  'Quesillo',
+  'Mermelada diet',
+];
+
+const DIABETICO_ONCE_AGREGADOS = [
+  'Quesillo',
+  'Mermelada diet',
+  'Pasta de clara',
+  'Quesillo',
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Pasta de ave',
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Pasta de clara',
+  'Mermelada diet',
+  'Jamón de pavo',
+  'Quesillo',
+  'Jamón de pavo',
+  'Quesillo',
+];
+
+const HIPOGLUCIDICO_COLACION_AM: [string, string?][] = [
+  ['Fruta picada', '70 GR'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Sémola con leche diet', '200 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Maicena con leche diet', '200 CC'],
+];
+
+const HIPOGLUCIDICO_COLACION_PM: [string, string?][] = [
+  ['Yogurt diet', '125 CC'],
+  ['Sémola con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Maicena con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '70 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Compota de fruta diet', '70 GR'],
+];
+
+const HIPOGLUCIDICO_ALMUERZO: ControlledMealTuple[] = [
+  { entrada: 'Consomé alianza', fondo: 'Asado de vacuno', acomp: 'Fideos en salsa', acompQty: '40 GR', postre: 'Yogurt diet', postreQty: '100 GR' },
+  { entrada: 'Apio espinaca', fondo: 'Pechuga de pollo al jugo', acomp: 'Verduras al vapor', acompQty: '100 GR', postre: 'Fruta natural', postreQty: '40 GR' },
+  { entrada: 'Zapallo italiano betarraga', fondo: 'Croqueta de vacuno', acomp: 'Papas asadas', acompQty: '50 GR', postre: 'Compota de fruta diet', postreQty: '90 GR' },
+  { entrada: 'Consomé de vacuno (sin sémola)', fondo: 'Pechuga de pavo al jugo', acomp: 'Puré de papas', acompQty: '120 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Crema de verduras', fondo: 'Croqueta de atún', acomp: 'Arroz al cilantro', acompQty: '30 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Betarraga porotos verdes', fondo: 'Pastel de zapallo italiano', acomp: '', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Espinaca porotos verdes', fondo: 'Vacuno mechado', acomp: 'Arroz eneldo', acompQty: '40 GR', postre: 'Fruta natural', postreQty: '60 GR' },
+  { entrada: 'Apio zanahoria', fondo: 'Pechuga de pollo al jugo', acomp: 'Fideos al perejil', acompQty: '40 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Asado alemán de vacuno', acomp: 'Bouquetier de verduras', acompQty: '50 GR', postre: 'Compota de fruta diet', postreQty: '30 GR' },
+  { entrada: 'Consomé de vacuno (sin sémola)', fondo: 'Pechuga de pollo con salsa a las finas hierbas', acomp: 'Arroz blanco', acompQty: '60 GR', postre: 'Avena con leche diet', postreQty: '200 CC' },
+  { entrada: 'Zanahoria zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré florentino', acompQty: '150 GR', postre: 'Yogurt diet', postreQty: '72 GR' },
+  { entrada: 'Apio betarraga', fondo: 'Asado de vacuno', acomp: 'Arroz graneado', acompQty: '30 GR', postre: 'Jalea diet', postreQty: '120 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Pechuga de pollo al limón', acomp: 'Fideos', acompQty: '30 GR', postre: 'Fruta natural', postreQty: '60 GR' },
+  { entrada: 'Acelga zapallo italiano', fondo: 'Strogonoff de vacuno', acomp: 'Puré mixto', acompQty: '150 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Crema de zapallo camote', fondo: 'Pavo al jugo', acomp: 'Arroz perla', acompQty: '30 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+];
+
+const HIPOGLUCIDICO_CENA: ControlledMealTuple[] = [
+  { entrada: 'Consomé de vacuno (sin sémola)', fondo: 'Pechuga de pavo a la naranja', acomp: 'Flan de zanahoria', acompQty: '100 GR', postre: 'Jalea diet', postreQty: '120 GR' },
+  { entrada: 'Consomé de ave (sin sémola)', fondo: 'Croqueta de vacuno', acomp: 'Fideos', acompQty: '40 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Filetito de pollo al jugo', acomp: 'Arroz perla', acompQty: '40 GR', postre: 'Fruta natural', postreQty: '60 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Salsa de carne', acomp: 'Fideos', acompQty: '40 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Apio porotos verdes', fondo: 'Pechuga de pollo asada', acomp: 'Panaché de verduras', acompQty: '100 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Pavo a la naranja', acomp: 'Tortilla de verduras', acompQty: '100 GR', postre: 'Yogurt diet con fruta', postreQty: '72 GR + 70 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré mixto', acompQty: '120 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Vacuno al jugo', acomp: 'Arroz graneado', acompQty: '30 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Crema de verduras', fondo: 'Pechuga de pavo en su salsa', acomp: 'Fideos atomatados', acompQty: '30 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Vacuno en salsa', acomp: 'Panaché de verduras (con papa)', acompQty: '50 GR', postre: 'Jalea diet y fruta picada', postreQty: '60 GR + 70 GR' },
+  { entrada: 'Consomé de ave (sin sémola)', fondo: 'Primavera de pollo', acomp: 'Fideos', acompQty: '30 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Consomé alianza', fondo: 'Pechuga de pavo con salsa a las finas hierbas', acomp: 'Papas al perejil', acompQty: '50 GR', postre: 'Fruta natural', postreQty: '90 GR' },
+  { entrada: 'Sopa de arroz', fondo: 'Ragout de vacuno', acomp: 'Guiso de zapallo italiano', acompQty: '100 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Sopa de fideos', fondo: 'Ragout de pollo', acomp: 'Fideos', acompQty: '40 GR', postre: 'Yogurt diet', postreQty: '72 GR' },
+  { entrada: 'Zapallo italiano apio', fondo: 'Pechuga de pollo al limón', acomp: 'Guiso de porotos verdes', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+];
+
+// ============================================================================
+// 7. RÉGIMEN ISOGLUCÍDICO 160 HC (Sin colaciones, Pan integral 50 gr)
+// ============================================================================
+const ISO160_ALMUERZO: ControlledMealTuple[] = [
+  { entrada: 'Consomé alianza', fondo: 'Asado de vacuno', acomp: 'Fideos en salsa', acompQty: '40 GR', postre: 'Yogurt diet + Fruta natural', postreQty: '72 GR + 70 GR' },
+  { entrada: 'Apio espinaca', fondo: 'Pechuga de pollo al jugo', acomp: 'Verduras al vapor', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Zapallo italiano betarraga', fondo: 'Croqueta de vacuno', acomp: 'Papas asadas', acompQty: '120 GR', postre: 'Compota de fruta diet', postreQty: '50 GR' },
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pavo al jugo', acomp: 'Puré de papas', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Crema de verduras', fondo: 'Croqueta de atún', acomp: 'Arroz al cilantro', acompQty: '50 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Betarraga porotos verdes', fondo: 'Pastel de zapallo italiano', acomp: 'Papas asadas', acompQty: '30 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Espinaca porotos verdes', fondo: 'Vacuno mechado', acomp: 'Arroz eneldo', acompQty: '60 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Apio zanahoria', fondo: 'Pechuga de pollo a la naranja', acomp: 'Fideos al perejil', acompQty: '60 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Asado alemán de vacuno', acomp: 'Bouquetier de verduras (con papa)', acompQty: '50 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pollo con salsa a las finas hierbas', acomp: 'Arroz blanco', acompQty: '60 GR', postre: 'Sémola con leche diet', postreQty: '60 GR' },
+  { entrada: 'Zanahoria zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré florentino', acompQty: '150 GR', postre: 'Yogurt diet + Fruta natural', postreQty: '72 GR + 40 GR' },
+  { entrada: 'Apio betarraga', fondo: 'Asado de vacuno', acomp: 'Arroz graneado', acompQty: '60 GR', postre: 'Jalea diet + Fruta picada', postreQty: '120 GR + 30 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Pechuga de pollo al limón', acomp: 'Fideos', acompQty: '60 GR', postre: 'Fruta picada', postreQty: '60 GR' },
+  { entrada: 'Acelga zapallo italiano', fondo: 'Strogonoff de vacuno', acomp: 'Puré mixto', acompQty: '150 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Crema de zapallo camote', fondo: 'Pavo al jugo', acomp: 'Arroz perla', acompQty: '60 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+];
+
+const ISO160_CENA: ControlledMealTuple[] = [
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pavo a la naranja', acomp: 'Flan de zanahoria', acompQty: '100 GR', postre: 'Compota de fruta diet', postreQty: '70 GR' },
+  { entrada: 'Consomé de ave', fondo: 'Pastel de papas', acomp: '', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Filetito de pollo al jugo', acomp: 'Arroz perla', acompQty: '60 GR', postre: 'Fruta natural', postreQty: '90 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Salsa de carne', acomp: 'Fideos', acompQty: '60 GR', postre: 'Fruta picada', postreQty: '90 GR' },
+  { entrada: 'Apio porotos verdes', fondo: 'Pechuga de pollo asada', acomp: 'Panaché de verduras', acompQty: '200 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Pavo a la naranja', acomp: 'Tortilla de verduras', acompQty: '100 GR', postre: 'Yogurt diet con fruta', postreQty: '72 GR + 70 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré mixto', acompQty: '100 GR', postre: 'Compota de fruta diet', postreQty: '50 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Vacuno al jugo', acomp: 'Arroz graneado', acompQty: '50 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Crema de verduras', fondo: 'Pechuga de pavo en su salsa', acomp: 'Fideos atomatados', acompQty: '60 GR', postre: 'Jalea diet', postreQty: '120 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Vacuno en salsa', acomp: 'Panaché de verduras (con papa)', acompQty: '50 GR', postre: 'Jalea diet y fruta picada', postreQty: '60 GR + 70 GR' },
+  { entrada: 'Consomé de ave', fondo: 'Primavera de pollo', acomp: 'Fideos', acompQty: '40 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Consomé alianza', fondo: 'Pechuga de pavo con salsa a las finas hierbas', acomp: 'Papas al perejil', acompQty: '100 GR', postre: 'Fruta natural', postreQty: '90 GR' },
+  { entrada: 'Sopa de arroz', fondo: 'Ragout de vacuno', acomp: 'Guiso de zapallo italiano', acompQty: '100 GR', postre: 'Sémola con leche diet', postreQty: '60 GR' },
+  { entrada: 'Sopa de fideos', fondo: 'Ragout de pollo', acomp: 'Fideos', acompQty: '60 GR', postre: 'Yogurt diet y jalea diet', postreQty: '72 GR + 120 GR' },
+  { entrada: 'Zapallo italiano apio', fondo: 'Pechuga de pollo al limón', acomp: 'Guiso de porotos verdes', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '70 GR' },
+];
+
+// ============================================================================
+// 8. RÉGIMEN ISOGLUCÍDICO 200 HC (Sin colaciones, con postre en Desayuno/Once)
+// ============================================================================
+const ISO200_DESAYUNO_POSTRE: [string, string][] = [
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+];
+
+const ISO200_ONCE_POSTRE: [string, string][] = [
+  ['Yogurt diet + Fruta', '120 CC + 30 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+  ['Compota de fruta diet', '100 GR'],
+  ['Yogurt diet', '125 CC'],
+  ['Flan con leche diet', '200 CC'],
+];
+
+const ISO200_ALMUERZO: ControlledMealTuple[] = [
+  { entrada: 'Consomé alianza', fondo: 'Asado de vacuno', acomp: 'Fideos en salsa', acompQty: '40 GR', postre: 'Yogurt diet + Fruta natural', postreQty: '145 GR + 70 GR' },
+  { entrada: 'Apio espinaca', fondo: 'Pechuga de pollo al jugo', acomp: 'Verduras al vapor', acompQty: '100 GR', postre: 'Fruta natural', postreQty: '100 GR' },
+  { entrada: 'Zapallo italiano betarraga', fondo: 'Croqueta de vacuno', acomp: 'Papas asadas', acompQty: '120 GR', postre: 'Compota de fruta diet', postreQty: '130 GR' },
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pavo al jugo', acomp: 'Puré de papas', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '90 GR' },
+  { entrada: 'Crema de verduras', fondo: 'Croqueta de atún', acomp: 'Arroz al cilantro', acompQty: '80 GR', postre: 'Compota de fruta diet', postreQty: '60 GR' },
+  { entrada: 'Betarraga porotos verdes', fondo: 'Pastel de zapallo italiano', acomp: 'Papas asadas', acompQty: '100 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Espinaca porotos verdes', fondo: 'Vacuno mechado', acomp: 'Arroz eneldo', acompQty: '80 GR', postre: 'Fruta natural', postreQty: '60 GR' },
+  { entrada: 'Apio zanahoria', fondo: 'Pechuga de pollo a la naranja', acomp: 'Fideos al perejil', acompQty: '80 GR', postre: 'Compota de fruta diet', postreQty: '90 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Asado alemán de vacuno', acomp: 'Bouquetier de verduras', acompQty: '150 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pollo con salsa a las finas hierbas', acomp: 'Arroz blanco', acompQty: '60 GR', postre: 'Avena con leche diet', postreQty: '200 CC' },
+  { entrada: 'Zanahoria zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré florentino', acompQty: '150 GR', postre: 'Yogurt diet + Fruta natural', postreQty: '145 GR + 70 GR' },
+  { entrada: 'Apio betarraga', fondo: 'Asado de vacuno', acomp: 'Arroz graneado', acompQty: '80 GR', postre: 'Jalea diet + Fruta picada', postreQty: '120 GR + 30 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Pechuga de pollo al limón', acomp: 'Fideos', acompQty: '80 GR', postre: 'Fruta natural', postreQty: '100 GR' },
+  { entrada: 'Acelga zapallo italiano', fondo: 'Strogonoff de vacuno', acomp: 'Puré mixto', acompQty: '100 GR', postre: 'Compota de fruta diet', postreQty: '90 GR' },
+  { entrada: 'Crema de zapallo camote', fondo: 'Pavo al jugo', acomp: 'Arroz perla', acompQty: '100 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+];
+
+const ISO200_CENA: ControlledMealTuple[] = [
+  { entrada: 'Consomé de vacuno', fondo: 'Pechuga de pavo a la naranja', acomp: 'Flan de zanahoria', acompQty: '100 GR', postre: 'Avena con leche diet', postreQty: '200 CC' },
+  { entrada: 'Consomé de ave', fondo: 'Pastel de papas', acomp: '', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Porotos verdes espinaca', fondo: 'Filetito de pollo al jugo', acomp: 'Arroz perla', acompQty: '80 GR', postre: 'Fruta natural', postreQty: '90 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Salsa de carne', acomp: 'Fideos', acompQty: '80 GR', postre: 'Fruta picada', postreQty: '90 GR' },
+  { entrada: 'Apio porotos verdes', fondo: 'Pechuga de pollo asada', acomp: 'Panaché de verduras', acompQty: '200 GR', postre: 'Fruta picada', postreQty: '130 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Pavo a la naranja', acomp: 'Tortilla de verduras', acompQty: '100 GR', postre: 'Yogurt diet con fruta', postreQty: '145 GR + 70 GR' },
+  { entrada: 'Betarraga zapallo italiano', fondo: 'Croqueta de atún', acomp: 'Puré mixto', acompQty: '100 GR', postre: 'Compota de fruta diet', postreQty: '90 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Vacuno al jugo', acomp: 'Arroz graneado', acompQty: '80 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Crema de verduras', fondo: 'Pechuga de pavo en su salsa', acomp: 'Fideos atomatados', acompQty: '80 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 60 GR' },
+  { entrada: 'Acelga betarraga', fondo: 'Vacuno en salsa', acomp: 'Panaché de verduras', acompQty: '100 GR', postre: 'Jalea diet con fruta', postreQty: '60 GR + 70 GR' },
+  { entrada: 'Consomé de ave', fondo: 'Primavera de pollo', acomp: 'Fideos', acompQty: '80 GR', postre: 'Sémola con leche diet', postreQty: '60 GR' },
+  { entrada: 'Consomé alianza', fondo: 'Pechuga de pavo con salsa a las finas hierbas', acomp: 'Papas al perejil', acompQty: '100 GR', postre: 'Avena con leche diet', postreQty: '200 CC' },
+  { entrada: 'Sopa de arroz', fondo: 'Ragout de vacuno', acomp: 'Guiso de zapallo italiano', acompQty: '100 GR', postre: 'Sémola con leche diet', postreQty: '200 CC' },
+  { entrada: 'Sopa de fideos', fondo: 'Ragout de pollo', acomp: 'Fideos', acompQty: '80 GR', postre: 'Yogurt diet + Jalea diet', postreQty: '72 GR + 120 GR' },
+  { entrada: 'Zapallo italiano apio', fondo: 'Pechuga de pollo al limón', acomp: 'Guiso de porotos verdes', acompQty: '100 GR', postre: 'Fruta picada', postreQty: '130 GR' },
+];
+
+// ============================================================================
+// 9. RÉGIMEN PAPILLA LIVIANO (Sin colaciones, papillas = 200 CC)
+// ============================================================================
+const PAPILLA_ALMUERZO_PLATOS = [
+  'Papilla de vacuno porotos verdes',
+  'Papilla de vacuno zapallo camote',
+  'Papilla de pavo porotos verdes',
+  'Papilla de vacuno acelga',
+  'Papilla de pollo zapallo camote',
+  'Papilla de vacuno porotos verdes',
+  'Papilla de pollo zapallo italiano',
+  'Papilla de vacuno zapallo camote',
+  'Papilla de pavo acelga',
+  'Papilla de vacuno zapallo italiano',
+  'Papilla de pollo porotos verdes',
+  'Papilla de pavo zapallo camote',
+  'Papilla de vacuno acelga',
+  'Papilla de pollo porotos verdes',
+  'Papilla de pavo zapallo italiano',
+];
+
+const PAPILLA_CENA_PLATOS = [
+  'Papilla de pavo zapallo italiano',
+  'Papilla de pollo porotos verdes',
+  'Papilla de pollo zapallo italiano',
+  'Papilla de pavo zapallo camote',
+  'Papilla de vacuno zapallo italiano',
+  'Papilla de pavo acelga',
+  'Papilla de vacuno porotos verdes',
+  'Papilla de pollo zapallo italiano',
+  'Papilla de pollo zapallo camote',
+  'Papilla de pavo porotos verdes',
+  'Papilla de vacuno zapallo camote',
+  'Papilla de pollo acelga',
+  'Papilla de pavo zapallo italiano',
+  'Papilla de vacuno zapallo camote',
+  'Papilla de pollo acelga',
+];
+
+const PAPILLA_LIVIANO_ALMUERZO_POSTRE = [
+  'Sémola con leche',
+  'Puré de frutas',
+  'Sémola en agua',
+  'Maicena con leche',
+  'Sémola con leche',
+  'Puré de frutas',
+  'Yogurt 0% MG',
+  'Avena con leche licuada',
+  'Flan en agua',
+  'Puré de frutas',
+  'Maicena con leche',
+  'Jalea con merengue',
+  'Yogurt 0% MG',
+  'Sémola con leche',
+  'Yogurt 0% MG',
+];
+
+const PAPILLA_LIVIANO_CENA_POSTRE = [
+  'Yogurt 0% MG',
+  'Avena con leche licuada',
+  'Flan en agua',
+  'Puré de frutas',
+  'Yogurt 0% MG',
+  'Maicena al agua con jalea',
+  'Sémola con leche',
+  'Puré de frutas',
+  'Maicena con leche',
+  'Avena con leche licuada',
+  'Yogurt 0% MG',
+  'Puré de frutas',
+  'Maicena al agua con jalea',
+  'Puré de frutas',
+  'Maicena con leche',
+];
+
+// ============================================================================
+// 10. RÉGIMEN PAPILLA DIABÉTICO 180 HC (Con Colación AM y Colación PM, papillas = 200 CC)
+// ============================================================================
+const PAPILLA_DIAB_ALMUERZO_POSTRE: [string, string][] = [
+  ['Leche con sémola', '200 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Leche con sémola', '200 CC'],
+  ['Leche con maicena diet', '200 CC'],
+  ['Leche con sémola', '200 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+  ['Leche con avena licuada (sin escamas)', '200 CC'],
+  ['Flan de leche', '120 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Leche con maicena diet', '200 CC'],
+  ['Leche con avena licuada (sin escamas)', '200 CC'],
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+  ['Leche con sémola', '200 CC'],
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+];
+
+const PAPILLA_DIAB_CENA_POSTRE: [string, string][] = [
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+  ['Leche con avena licuada (sin escamas)', '200 CC'],
+  ['Flan de leche', '120 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+  ['Leche con maicena diet', '200 CC'],
+  ['Leche con sémola', '200 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Leche con maicena diet', '200 CC'],
+  ['Leche con avena licuada (sin escamas)', '200 CC'],
+  ['Yogurt diet con puré de fruta', '145 GR + 80 GR'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Leche con maicena diet', '200 CC'],
+  ['Puré de fruta diet', '150 GR'],
+  ['Leche con maicena diet', '200 CC'],
+];
+
+// ============================================================================
+// REGÍMENES EXPORTADOS (Sección Adultos y preparado para Sección Pediatría)
 // ============================================================================
 export const INGESTA_REGIMES: IngestaRegime[] = [
   {
     id: 'regimen-comun',
+    section: 'adultos',
     name: 'Régimen Común',
     shortDescription:
       'Minuta estándar de 4 tiempos (Desayuno, Almuerzo, Once y Cena) sin colaciones.',
@@ -640,6 +1067,7 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
   },
   {
     id: 'regimen-liviano',
+    section: 'adultos',
     name: 'Régimen Liviano',
     shortDescription:
       'Minuta liviana de 4 tiempos con leche 0% MG y preparaciones de fácil digestión, sin colaciones.',
@@ -667,6 +1095,7 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
   },
   {
     id: 'regimen-hiposodico',
+    section: 'adultos',
     name: 'Régimen Hiposódico',
     shortDescription:
       'Minuta hiposódica de 4 tiempos con pan blanco sin sal y agregados bajos en sodio, sin colaciones.',
@@ -702,6 +1131,7 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
   },
   {
     id: 'regimen-hiperproteico',
+    section: 'adultos',
     name: 'Régimen Hiperproteico',
     shortDescription:
       'Minuta alta en proteínas (plato de fondo 120 gr carne cocida) con Colación AM y Colación PM.',
@@ -743,6 +1173,7 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
   },
   {
     id: 'regimen-hipercalorico',
+    section: 'adultos',
     name: 'Régimen Hipercalórico',
     shortDescription:
       'Minuta de alta densidad energética (2 sachet azúcar, pan blanco especial, Colación AM y Colación PM).',
@@ -775,7 +1206,264 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
     })),
   },
   {
+    id: 'regimen-hipoglucidico',
+    section: 'adultos',
+    name: 'Régimen Hipoglucídico',
+    shortDescription:
+      'Minuta hipoglucídica con pan integral 35 gr, porciones controladas de HC, Colación AM y Colación PM.',
+    hasColacionAM: true,
+    hasColacionPM: true,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_DESAYUNO_AGREGADOS[i],
+          '35 GR'
+        ),
+        colacion_am: [
+          makeFoodItem(
+            HIPOGLUCIDICO_COLACION_AM[i][0],
+            'Colación AM',
+            HIPOGLUCIDICO_COLACION_AM[i][1]
+          ),
+        ],
+        almuerzo: buildControlledMealItems(HIPOGLUCIDICO_ALMUERZO[i], '50 GR'),
+        once: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_ONCE_AGREGADOS[i],
+          '35 GR'
+        ),
+        cena: buildControlledMealItems(HIPOGLUCIDICO_CENA[i], '50 GR'),
+        colacion_pm: [
+          makeFoodItem(
+            HIPOGLUCIDICO_COLACION_PM[i][0],
+            'Colación PM',
+            HIPOGLUCIDICO_COLACION_PM[i][1]
+          ),
+        ],
+      },
+    })),
+  },
+  {
+    id: 'regimen-isoglucidico-160',
+    section: 'adultos',
+    name: 'Régimen Isoglucídico 160 HC',
+    shortDescription:
+      'Minuta isoglucídica de 160 g de HC en 4 tiempos con pan integral 50 gr, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_DESAYUNO_AGREGADOS[i],
+          '50 GR'
+        ),
+        almuerzo: buildControlledMealItems(ISO160_ALMUERZO[i], '50 GR'),
+        once: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_ONCE_AGREGADOS[i],
+          '50 GR'
+        ),
+        cena: buildControlledMealItems(ISO160_CENA[i], '50 GR'),
+      },
+    })),
+  },
+  {
+    id: 'regimen-isoglucidico-200',
+    section: 'adultos',
+    name: 'Régimen Isoglucídico 200 HC',
+    shortDescription:
+      'Minuta isoglucídica de 200 g de HC en 4 tiempos (con postre en Desayuno y Once), sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_DESAYUNO_AGREGADOS[i],
+          '35 GR',
+          makeFoodItem(
+            ISO200_DESAYUNO_POSTRE[i][0],
+            'Postre',
+            ISO200_DESAYUNO_POSTRE[i][1]
+          )
+        ),
+        almuerzo: buildControlledMealItems(ISO200_ALMUERZO[i], '50 GR'),
+        once: buildDesayunoOnceItems(
+          'Té con leche polvo 0%',
+          '2 sachet endulzante',
+          'Pan integral',
+          DIABETICO_ONCE_AGREGADOS[i],
+          '35 GR',
+          makeFoodItem(
+            ISO200_ONCE_POSTRE[i][0],
+            'Postre',
+            ISO200_ONCE_POSTRE[i][1]
+          )
+        ),
+        cena: buildControlledMealItems(ISO200_CENA[i], '50 GR'),
+      },
+    })),
+  },
+  {
+    id: 'regimen-papilla-liviano',
+    section: 'adultos',
+    name: 'Régimen Papilla Liviano',
+    shortDescription:
+      'Minuta en consistencia papilla (200 cc) de 4 tiempos con leche 0% MG + maicena 8% y puré de fruta, sin colaciones.',
+    hasColacionAM: false,
+    hasColacionPM: false,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: [
+          {
+            name: 'Leche 0% MG con maicena 8%',
+            category: 'Porción líquida',
+            suggestedUnit: 'CC',
+            defaultQuantity: '200 CC',
+          },
+          {
+            name: '2 azúcar sachet',
+            category: 'Edulcorantes',
+            suggestedUnit: 'UNID',
+            defaultQuantity: '2 UNID',
+          },
+          {
+            name: 'Puré de fruta',
+            category: 'Postre',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        almuerzo: buildPapillaMealItems(
+          PAPILLA_ALMUERZO_PLATOS[i],
+          PAPILLA_LIVIANO_ALMUERZO_POSTRE[i]
+        ),
+        once: [
+          {
+            name: 'Leche 0% MG con maicena 8%',
+            category: 'Porción líquida',
+            suggestedUnit: 'CC',
+            defaultQuantity: '200 CC',
+          },
+          {
+            name: '2 azúcar sachet',
+            category: 'Edulcorantes',
+            suggestedUnit: 'UNID',
+            defaultQuantity: '2 UNID',
+          },
+          {
+            name: 'Puré de fruta',
+            category: 'Postre',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        cena: buildPapillaMealItems(
+          PAPILLA_CENA_PLATOS[i],
+          PAPILLA_LIVIANO_CENA_POSTRE[i]
+        ),
+      },
+    })),
+  },
+  {
+    id: 'regimen-papilla-diabetico-180',
+    section: 'adultos',
+    name: 'Régimen Papilla Diabético 180 HC',
+    shortDescription:
+      'Minuta papilla diabética 180 HC (papillas 200 cc, sucralosa y postres diet) con Colación AM y Colación PM.',
+    hasColacionAM: true,
+    hasColacionPM: true,
+    days: Array.from({ length: 15 }, (_, i) => ({
+      day: i + 1,
+      meals: {
+        desayuno: [
+          {
+            name: 'Leche 0% MG con maicena 8%',
+            category: 'Porción líquida',
+            suggestedUnit: 'CC',
+            defaultQuantity: '200 CC',
+          },
+          {
+            name: '2 sachet sucralosa',
+            category: 'Edulcorantes',
+            suggestedUnit: 'UNID',
+            defaultQuantity: '2 UNID',
+          },
+          {
+            name: 'Puré de fruta diet',
+            category: 'Postre',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        colacion_am: [
+          {
+            name: 'Puré de fruta diet',
+            category: 'Colación AM',
+            suggestedUnit: 'GR',
+            defaultQuantity: '70 GR',
+          },
+        ],
+        almuerzo: buildPapillaMealItems(
+          PAPILLA_ALMUERZO_PLATOS[i],
+          PAPILLA_DIAB_ALMUERZO_POSTRE[i][0],
+          PAPILLA_DIAB_ALMUERZO_POSTRE[i][1]
+        ),
+        once: [
+          {
+            name: 'Leche 0% MG con maicena 8%',
+            category: 'Porción líquida',
+            suggestedUnit: 'CC',
+            defaultQuantity: '200 CC',
+          },
+          {
+            name: '2 sachet sucralosa',
+            category: 'Edulcorantes',
+            suggestedUnit: 'UNID',
+            defaultQuantity: '2 UNID',
+          },
+          {
+            name: 'Puré de fruta diet',
+            category: 'Postre',
+            suggestedUnit: 'GR',
+            defaultQuantity: '100 GR',
+          },
+        ],
+        cena: buildPapillaMealItems(
+          PAPILLA_CENA_PLATOS[i],
+          PAPILLA_DIAB_CENA_POSTRE[i][0],
+          PAPILLA_DIAB_CENA_POSTRE[i][1]
+        ),
+        colacion_pm: [
+          {
+            name: 'Yogurt diet (0% MG)',
+            category: 'Colación PM',
+            suggestedUnit: 'GR',
+            defaultQuantity: '125 GR',
+          },
+        ],
+      },
+    })),
+  },
+  {
     id: 'regimen-liquido',
+    section: 'adultos',
     name: 'Régimen Líquido',
     shortDescription:
       'Infusiones, edulcorante, consomés filtrados y jalea normal (incluye Colación AM y Colación PM).',
@@ -869,6 +1557,9 @@ export const INGESTA_REGIMES: IngestaRegime[] = [
     }),
   },
 ];
+
+export const getRegimesBySection = (section: IngestaSection): IngestaRegime[] =>
+  INGESTA_REGIMES.filter((r) => r.section === section);
 
 export const getRegimeById = (regimeId: string): IngestaRegime =>
   INGESTA_REGIMES.find((r) => r.id === regimeId) || INGESTA_REGIMES[0];
