@@ -81,7 +81,7 @@ const buildSectionsFromRegimeDay = (
       items: templateItems.map((tpl, idx) => ({
         id: createItemId(slotKey, idx),
         name: tpl.name,
-        quantity: '',
+        quantity: tpl.defaultQuantity || '',
         suggestedUnit: tpl.suggestedUnit || '',
       })),
     });
@@ -658,10 +658,10 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
             <div className="flex items-center justify-between px-1">
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
-                  3. Completar Gramaje (GR) o Volumen (CC)
+                  3. Revisar o Editar Gramaje (GR) y Volumen (CC)
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
-                  Puedes editar horarios, ajustar alimentos o agregar suplementos (ej. Pediasure, Ensure).
+                  Cantidades estándar precargadas y 100% editables. Puedes ajustar horarios, alimentos o agregar suplementos (ej. Pediasure, Ensure).
                 </p>
               </div>
             </div>
