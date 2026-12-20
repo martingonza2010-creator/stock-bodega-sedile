@@ -1,6 +1,17 @@
 {
   "buildCommand": "cd \"App Stock Bodega SEDILE-CEFE\" && npm install && npm run build",
   "outputDirectory": "App Stock Bodega SEDILE-CEFE/dist",
+  "headers": [
+    {
+      "source": "/(index\\.html|sw\\.js|registerSW\\.js)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     { "source": "/(.*)", "destination": "/index.html" }
   ]
