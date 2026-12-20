@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  GripVertical,
   Plus,
   RotateCcw,
   Table2,
@@ -132,6 +133,9 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
   const [copiedSic, setCopiedSic] = useState<boolean>(false);
   const [copiedTable, setCopiedTable] = useState<boolean>(false);
   const previewPanelRef = useRef<HTMLDivElement | null>(null);
+  const mealListRefs = useRef<Partial<Record<MealSlotKey, HTMLDivElement | null>>>({});
+  const dragStateRef = useRef<{ slotKey: MealSlotKey; itemId: string } | null>(null);
+  const [draggingItemId, setDraggingItemId] = useState<string | null>(null);
 
   const sectionRegimes = useMemo(
     () => getRegimesBySection(activeSection),
@@ -294,6 +298,86 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
           : sec
       )
     );
+  };
+
+  // --- Reordenar alimentos manteniendo presionado y arrastrando (mouse y táctil) ---
+  const handleReorderItem = (
+    slotKey: MealSlotKey,
+    draggedId: string,
+    targetId: string
+  ) => {
+    if (draggedId === targetId) return;
+    setSections((prev) =>
+      prev.map((sec) => {
+        if (sec.key !== slotKey) return sec;
+        const fromIdx = sec.items.findIndex((i) => i.id === draggedId);
+        const toIdx = sec.items.findIndex((i) => i.id === targetId);
+        if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return sec;
+        const updated = [...sec.items];
+        const [moved] = updated.splice(fromIdx, 1);
+        updated.splice(toIdx, 0, moved);
+        return { ...sec, items: updated };
+      })
+    );
+  };
+
+  const handleStartDragItem = (
+    e: React.PointerEvent,
+    slotKey: MealSlotKey,
+    itemId: string
+  ) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    dragStateRef.current = { slotKey, itemId };
+    setDraggingItemId(itemId);
+
+    const handlePointerMove = (ev: PointerEvent) => {
+      const active = dragStateRef.current;
+      if (!active) return;
+      const listEl = mealListRefs.current[active.slotKey];
+      if (!listEl) return;
+
+      const rowEls = Array.from(
+        listEl.querySelectorAll<HTMLElement>('[data-drag-item-id]')
+      );
+      if (rowEls.length <= 1) return;
+
+      let targetEl: HTMLElement | null = null;
+      for (const el of rowEls) {
+        const rect = el.getBoundingClientRect();
+        if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+          targetEl = el;
+          break;
+        }
+      }
+
+      if (!targetEl) {
+        const firstRect = rowEls[0].getBoundingClientRect();
+        const lastRect = rowEls[rowEls.length - 1].getBoundingClientRect();
+        if (ev.clientY < firstRect.top) {
+          targetEl = rowEls[0];
+        } else if (ev.clientY > lastRect.bottom) {
+          targetEl = rowEls[rowEls.length - 1];
+        }
+      }
+
+      const targetId = targetEl?.getAttribute('data-drag-item-id');
+      if (targetId && targetId !== active.itemId) {
+        handleReorderItem(active.slotKey, active.itemId, targetId);
+      }
+    };
+
+    const handlePointerUp = () => {
+      dragStateRef.current = null;
+      setDraggingItemId(null);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
   const handleAddOptionalSnack = (slotKey: MealSlotKey) => {
@@ -926,29 +1010,65 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
 
                       {/* Lista de alimentos del tiempo de comida */}
                       {section.enabled && (
-                        <div className="p-4 sm:p-5 space-y-2.5">
-                          {section.items.map((item, idx) => (
-                            <div
-                              key={item.id}
-                              className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-50/70 p-2 rounded-2xl border border-slate-100"
-                            >
-                              {/* Nombre del alimento */}
-                              <div className="sm:col-span-6">
-                                <input
-                                  type="text"
-                                  value={item.name}
-                                  onChange={(e) =>
-                                    handleUpdateItem(
-                                      section.key,
-                                      item.id,
-                                      'name',
-                                      e.target.value
+                        <div
+                          ref={(el) => {
+                            mealListRefs.current[section.key] = el;
+                          }}
+                          className="p-4 sm:p-5 space-y-2.5"
+                        >
+                          {section.items.map((item, idx) => {
+                            const isDragging = draggingItemId === item.id;
+                            return (
+                              <div
+                                key={item.id}
+                                data-drag-item-id={item.id}
+                                onPointerDown={(e) => {
+                                  if (
+                                    !(e.target as HTMLElement).closest(
+                                      'input, button, textarea, select'
                                     )
+                                  ) {
+                                    handleStartDragItem(e, section.key, item.id);
                                   }
-                                  placeholder={`Alimento ${idx + 1} (ej. Pediasure, Sopa...)`}
-                                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-400"
-                                />
-                              </div>
+                                }}
+                                className={`grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2 rounded-2xl border transition-all ${
+                                  isDragging
+                                    ? 'bg-purple-50 border-purple-400 ring-2 ring-purple-400/50 shadow-md scale-[1.01] relative z-10 select-none cursor-grabbing'
+                                    : 'bg-slate-50/70 border-slate-100 hover:border-slate-200'
+                                }`}
+                              >
+                                {/* Agarradera para mover + Nombre del alimento */}
+                                <div className="sm:col-span-6 flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onPointerDown={(e) =>
+                                      handleStartDragItem(e, section.key, item.id)
+                                    }
+                                    className={`p-1.5 rounded-lg touch-none shrink-0 border-none bg-transparent transition-colors ${
+                                      isDragging
+                                        ? 'text-purple-700 cursor-grabbing'
+                                        : 'text-slate-400 hover:text-purple-600 hover:bg-purple-50 cursor-grab'
+                                    }`}
+                                    title="Mantén presionado y arrastra para mover arriba o abajo"
+                                    aria-label="Reordenar alimento"
+                                  >
+                                    <GripVertical className="w-4 h-4" />
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={item.name}
+                                    onChange={(e) =>
+                                      handleUpdateItem(
+                                        section.key,
+                                        item.id,
+                                        'name',
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder={`Alimento ${idx + 1} (ej. Pediasure, Sopa...)`}
+                                    className="w-full min-w-0 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-purple-500/20 focus:border-purple-400"
+                                  />
+                                </div>
 
                               {/* Cantidad + botones rápidos CC / GR */}
                               <div className="sm:col-span-5 flex items-center gap-1.5">
@@ -1018,7 +1138,8 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                                 </button>
                               </div>
                             </div>
-                          ))}
+                          );
+                          })}
 
                           <button
                             type="button"
