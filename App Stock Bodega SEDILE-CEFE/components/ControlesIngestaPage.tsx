@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   Baby,
@@ -131,6 +131,7 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
   );
   const [copiedSic, setCopiedSic] = useState<boolean>(false);
   const [copiedTable, setCopiedTable] = useState<boolean>(false);
+  const previewPanelRef = useRef<HTMLDivElement | null>(null);
 
   const sectionRegimes = useMemo(
     () => getRegimesBySection(activeSection),
@@ -612,7 +613,7 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
       </header>
 
       {/* --- CONTENIDO PRINCIPAL --- */}
-      <main className="flex-1 max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+      <main className="flex-1 max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 pt-6 pb-24 lg:pb-8 sm:px-6 lg:px-8 space-y-6">
         {/* --- SELECTOR DE SECCIÓN: SECCIÓN ADULTOS / SECCIÓN PEDIATRÍA --- */}
         <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3">
           <button
@@ -833,10 +834,10 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
               </div>
             </section>
 
-            {/* --- ÁREA DE TRABAJO: EDITOR (IZQUIERDA) + SALIDA PAUTA SIC / TABLA (DERECHA) --- */}
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            {/* --- ÁREA DE TRABAJO: EDITOR (IZQUIERDA) + SALIDA PAUTA SIC / TABLA (DERECHA FIJA) --- */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* COLUMNA IZQUIERDA: EDITOR DE CANTIDADES Y ALIMENTOS */}
-              <div className="xl:col-span-6 space-y-4">
+              <div className="lg:col-span-6 space-y-4">
                 <div className="flex items-center justify-between px-1">
                   <div>
                     <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
@@ -1055,11 +1056,14 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                 )}
               </div>
 
-              {/* COLUMNA DERECHA: VISTA PREVIA (PAUTA SIC / TABLA) + BOTONES DE COPIADO */}
-              <div className="xl:col-span-6 xl:sticky xl:top-6 space-y-4">
-                <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
-                  {/* Cabecera con ambos botones de copiado siempre disponibles */}
-                  <div className="bg-gradient-to-r from-slate-800 to-purple-900 px-5 py-4 text-white space-y-3">
+              {/* COLUMNA DERECHA: VISTA PREVIA (PAUTA SIC / TABLA) FIJA AL ALTO DE PANTALLA */}
+              <div
+                ref={previewPanelRef}
+                className="lg:col-span-6 lg:sticky lg:top-4 scroll-mt-4"
+              >
+                <div className="bg-white rounded-3xl shadow-md border border-slate-200 overflow-hidden flex flex-col lg:max-h-[calc(100vh-2rem)]">
+                  {/* Cabecera con ambos botones de copiado siempre visibles */}
+                  <div className="bg-gradient-to-r from-slate-800 to-purple-900 px-4 sm:px-5 py-3.5 text-white space-y-2.5 shrink-0">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2">
@@ -1152,11 +1156,11 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Cuerpo de la Vista Previa */}
-                  <div className="p-4 sm:p-6 bg-slate-100/70 space-y-4">
+                  {/* Cuerpo de la Vista Previa (scrolleable internamente en PC/notebook) */}
+                  <div className="p-3.5 sm:p-4 bg-slate-100/70 space-y-3 flex-1 min-h-0 overflow-y-auto">
                     {/* Campos opcionales del encabezado Pauta SIC */}
                     {previewMode === 'pauta_sic' && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white p-3.5 rounded-2xl border border-slate-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-white p-3 rounded-2xl border border-slate-200">
                         <div>
                           <label className="block text-[10px] font-black uppercase tracking-wider text-slate-400 mb-1">
                             Fecha (Pauta SIC)
@@ -1166,7 +1170,7 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                             value={sicFecha}
                             onChange={(e) => setSicFecha(e.target.value)}
                             placeholder="DD/MM/AAAA"
-                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                         </div>
                         <div>
@@ -1178,7 +1182,7 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                             value={sicNombre}
                             onChange={(e) => setSicNombre(e.target.value)}
                             placeholder="Ej: Juan Pérez"
-                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                         </div>
                         <div>
@@ -1190,21 +1194,21 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                             value={sicCama}
                             onChange={(e) => setSicCama(e.target.value)}
                             placeholder="Ej: 402-A"
-                            className="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                            className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                           />
                         </div>
                       </div>
                     )}
 
                     {/* Hoja blanca de vista previa */}
-                    <div className="bg-white rounded-xl border border-slate-300 shadow-sm p-5 sm:p-6 overflow-x-auto">
+                    <div className="bg-white rounded-xl border border-slate-300 shadow-sm p-4 sm:p-5 overflow-x-auto">
                       {activeSections.length === 0 ? (
                         <div className="py-12 text-center text-slate-400 text-sm font-semibold">
                           Activa al menos un tiempo de comida para generar el control de ingesta.
                         </div>
                       ) : previewMode === 'pauta_sic' ? (
                         <pre
-                          className="whitespace-pre-wrap text-[13px] leading-relaxed text-black m-0 select-text"
+                          className="whitespace-pre-wrap text-[12.5px] leading-snug text-black m-0 select-text"
                           style={{
                             fontFamily: 'Calibri, Arial, sans-serif',
                           }}
@@ -1216,21 +1220,21 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                           className="w-full border-collapse text-black"
                           style={{
                             fontFamily: 'Calibri, Arial, sans-serif',
-                            fontSize: '14px',
+                            fontSize: '13px',
                           }}
                         >
                           <thead>
                             <tr>
-                              <th className="border border-black px-3 py-2.5 text-center font-bold w-[19%]">
+                              <th className="border border-black px-2.5 py-2 text-center font-bold w-[19%]">
                                 SERVICIO
                               </th>
-                              <th className="border border-black px-3 py-2.5 text-center font-bold w-[14%]">
+                              <th className="border border-black px-2.5 py-2 text-center font-bold w-[14%]">
                                 HORARIO
                               </th>
-                              <th className="border border-black px-3 py-2.5 text-center font-bold w-[47%]">
+                              <th className="border border-black px-2.5 py-2 text-center font-bold w-[47%]">
                                 ALIMENTOS
                               </th>
-                              <th className="border border-black px-3 py-2.5 text-center font-bold w-[20%]">
+                              <th className="border border-black px-2.5 py-2 text-center font-bold w-[20%]">
                                 CANTIDAD
                               </th>
                             </tr>
@@ -1244,20 +1248,20 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
                               );
                               return (
                                 <tr key={sec.key}>
-                                  <td className="border border-black px-3 py-3 text-center align-middle font-bold">
+                                  <td className="border border-black px-2.5 py-2 text-center align-middle font-bold">
                                     {sec.label}
                                   </td>
-                                  <td className="border border-black px-3 py-3 text-center align-middle">
+                                  <td className="border border-black px-2.5 py-2 text-center align-middle">
                                     {sec.time.trim()}
                                   </td>
-                                  <td className="border border-black px-3 py-3 text-center align-middle leading-snug">
+                                  <td className="border border-black px-2.5 py-2 text-center align-middle leading-snug">
                                     {validItems.map((item) => (
                                       <div key={item.id}>
                                         {formatCellText(item.name) || '\u00A0'}
                                       </div>
                                     ))}
                                   </td>
-                                  <td className="border border-black px-3 py-3 text-center align-middle leading-snug">
+                                  <td className="border border-black px-2.5 py-2 text-center align-middle leading-snug">
                                     {validItems.map((item) => (
                                       <div key={item.id}>
                                         {item.quantity.trim() ? (
@@ -1300,6 +1304,71 @@ export const ControlesIngestaPage: React.FC<ControlesIngestaPageProps> = ({
           </>
         )}
       </main>
+
+      {/* --- BARRA INFERIOR FIJA PARA CELULAR / PANTALLAS CHICAS (<1024px) --- */}
+      {activeRegime && (
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-6px_20px_rgba(15,23,42,0.08)] px-3 py-2.5 pb-safe">
+          <div className="max-w-xl mx-auto grid grid-cols-3 gap-2">
+            <button
+              type="button"
+              onClick={handleCopyPautaSic}
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-[11px] font-black uppercase tracking-wide border-none cursor-pointer transition-all ${
+                copiedSic
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm'
+              }`}
+            >
+              {copiedSic ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copiado</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                  <span>Pauta SIC</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyForWordTable}
+              className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-[11px] font-black uppercase tracking-wide border-none cursor-pointer transition-all ${
+                copiedTable
+                  ? 'bg-purple-700 text-white'
+                  : 'bg-gradient-to-r from-purple-600 to-indigo-700 text-white shadow-sm'
+              }`}
+            >
+              {copiedTable ? (
+                <>
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>Copiada</span>
+                </>
+              ) : (
+                <>
+                  <Table2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Tabla</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                previewPanelRef.current?.scrollIntoView({
+                  behavior: 'smooth',
+                  block: 'start',
+                })
+              }
+              className="flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-[11px] font-black uppercase tracking-wide bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer transition-all"
+            >
+              <Eye className="w-3.5 h-3.5 shrink-0" />
+              <span>Vista previa</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
