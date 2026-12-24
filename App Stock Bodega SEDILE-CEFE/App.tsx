@@ -6573,19 +6573,29 @@ export default function App() {
         
         <div className="max-w-7xl 2xl:max-w-[96vw] mx-auto px-4 py-5 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
           
-          {/* Lado Izquierdo: Título */}
-          <div className="flex items-center gap-4 text-center md:text-left w-full md:w-1/3">
-            <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center border border-white/20 backdrop-blur-sm shadow-inner shrink-0 mx-auto md:mx-0">
-              <Database className="w-6 h-6 text-purple-300 animate-pulse" />
+          {/* Lado Izquierdo: Título + Acceso rápido Controles de Ingesta */}
+          <div className="flex flex-col items-center md:items-start gap-3 text-center md:text-left w-full md:w-[38%]">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center border border-white/20 backdrop-blur-sm shadow-inner shrink-0">
+                <Database className="w-6 h-6 text-purple-300 animate-pulse" />
+              </div>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-black tracking-tight text-purple-50">STOCK SEDILE 2026</h1>
+                <p className="text-xs text-purple-100/70 font-semibold tracking-wide uppercase mt-0.5">Control de Inventario y Bodega</p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black tracking-tight text-purple-50">STOCK SEDILE 2026</h1>
-              <p className="text-xs text-purple-100/70 font-semibold tracking-wide uppercase mt-0.5">Control de Inventario y Bodega</p>
-            </div>
+            <button
+              onClick={() => setShowIngestaPinModal(true)}
+              className="inline-flex items-center justify-center gap-2.5 px-5 py-3 bg-gradient-to-r from-purple-600 via-purple-500 to-indigo-600 hover:from-purple-500 hover:via-purple-400 hover:to-indigo-500 text-white text-xs sm:text-sm font-black tracking-wide rounded-2xl shadow-lg shadow-purple-950/40 border border-purple-200/40 ring-1 ring-white/15 transition-all hover:scale-[1.03] active:scale-95 cursor-pointer"
+              title="Abrir módulo de Controles de ingesta y Pautas SIC + Minutas"
+            >
+              <FileText className="w-4 h-4 text-purple-100 shrink-0" />
+              <span>Controles de ingesta y Pautas SIC + Minutas</span>
+            </button>
           </div>
           
           {/* Lado Central: LOGO CENTRADO Y ADAPTADO AL FONDO (Sello circular) */}
-          <div className="flex flex-col items-center justify-center w-full md:w-1/3 group">
+          <div className="flex flex-col items-center justify-center w-full md:w-[24%] group">
             <div className="relative">
               {/* Resplandor animado de fondo */}
               <div className="absolute inset-0 bg-purple-400/20 rounded-full blur-md group-hover:scale-110 transition-transform duration-500"></div>
@@ -8958,9 +8968,9 @@ export default function App() {
         </div>
       )}
 
-      {/* --- BOTONES ESTÁTICOS: ENTREGA DE PEG - PEDIATRÍA Y CONTROLES DE INGESTA --- */}
-      <div className="max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 pb-8 sm:px-6 lg:px-8 flex flex-wrap items-center justify-center gap-3 sm:gap-4 mt-6">
-        {!isAdmin && (
+      {/* --- BOTÓN ESTÁTICO: ENTREGA DE PEG - PEDIATRÍA --- */}
+      {!isAdmin && (
+        <div className="max-w-7xl 2xl:max-w-[96vw] w-full mx-auto px-4 pb-8 sm:px-6 lg:px-8 flex justify-center mt-6">
           <button
             onClick={() => setShowPegPinModal(true)}
             className="flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-purple-600 to-indigo-700 hover:from-purple-500 hover:to-indigo-600 text-white text-xs font-black uppercase tracking-wider rounded-2xl shadow-md border border-purple-400/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
@@ -8969,26 +8979,18 @@ export default function App() {
             <Heart className="w-4 h-4 fill-current text-purple-200 shrink-0" />
             <span>Entrega de PEG - Pediatría</span>
           </button>
-        )}
-        <button
-          onClick={() => setShowIngestaPinModal(true)}
-          className="flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white text-xs font-black uppercase tracking-wider rounded-2xl shadow-md border border-emerald-400/20 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-          title="Abrir módulo de Controles de Ingesta y minutas hospitalarias"
-        >
-          <FileText className="w-4 h-4 text-emerald-100 shrink-0" />
-          <span>Controles de ingesta</span>
-        </button>
-      </div>
+        </div>
+      )}
 
       {/* --- MODAL CLAVE DE ACCESO CONTROLES DE INGESTA --- */}
       {showIngestaPinModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
           <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl border border-slate-200 p-6 flex flex-col gap-4 animate-scale-in text-center">
-            <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100 mx-auto">
+            <div className="w-12 h-12 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center border border-purple-100 mx-auto">
               <Lock className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="font-black text-lg text-slate-800">Controles de Ingesta</h3>
+              <h3 className="font-black text-lg text-slate-800">Controles de Ingesta y Pautas SIC</h3>
               <p className="text-xs text-slate-400 mt-1 font-medium">Ingresa la clave para acceder a las minutas hospitalarias.</p>
             </div>
             <input
@@ -8997,7 +8999,7 @@ export default function App() {
               maxLength={4}
               value={ingestaPin}
               onChange={(e) => setIngestaPin(e.target.value)}
-              className="w-full px-4 py-3 border border-slate-200 rounded-xl font-bold text-center text-slate-700 tracking-widest text-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+              className="w-full px-4 py-3 border border-slate-200 rounded-xl font-bold text-center text-slate-700 tracking-widest text-lg focus:outline-none focus:ring-2 focus:ring-purple-500/20"
               onKeyDown={(e) => {
                 if (e.key === 'Enter') handleVerifyIngestaPin();
               }}
@@ -9015,7 +9017,7 @@ export default function App() {
               </button>
               <button
                 onClick={handleVerifyIngestaPin}
-                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer border-none"
+                className="flex-1 py-2.5 bg-purple-600 hover:bg-purple-500 text-white rounded-xl text-xs font-bold transition-all cursor-pointer border-none"
               >
                 Ingresar
               </button>
