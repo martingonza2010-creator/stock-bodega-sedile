@@ -6574,7 +6574,7 @@ export default function App() {
         <div className="max-w-7xl 2xl:max-w-[96vw] mx-auto px-4 py-5 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
           
           {/* Lado Izquierdo: Título + Acceso rápido Controles de Ingesta */}
-          <div className="flex flex-col items-center md:items-start gap-3 text-center md:text-left w-full md:w-[38%]">
+          <div className="flex flex-col items-center md:items-start gap-2 text-center md:text-left w-full md:w-[38%]">
             <div className="flex items-center gap-4">
               <div className="w-12 h-12 bg-white/10 rounded-2xl flex items-center justify-center border border-white/20 backdrop-blur-sm shadow-inner shrink-0">
                 <Database className="w-6 h-6 text-purple-300 animate-pulse" />
@@ -6586,10 +6586,10 @@ export default function App() {
             </div>
             <button
               onClick={() => setShowIngestaPinModal(true)}
-              className="inline-flex items-center justify-center gap-2.5 px-5 py-3 bg-gradient-to-r from-purple-600 via-purple-500 to-indigo-600 hover:from-purple-500 hover:via-purple-400 hover:to-indigo-500 text-white text-xs sm:text-sm font-black tracking-wide rounded-2xl shadow-lg shadow-purple-950/40 border border-purple-200/40 ring-1 ring-white/15 transition-all hover:scale-[1.03] active:scale-95 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-purple-600 via-purple-500 to-indigo-600 hover:from-purple-500 hover:via-purple-400 hover:to-indigo-500 text-white text-[11px] font-bold tracking-wide rounded-xl shadow-md shadow-purple-950/30 border border-purple-200/35 transition-all hover:scale-[1.02] active:scale-95 cursor-pointer"
               title="Abrir módulo de Controles de ingesta y Pautas SIC + Minutas"
             >
-              <FileText className="w-4 h-4 text-purple-100 shrink-0" />
+              <FileText className="w-3.5 h-3.5 text-purple-100 shrink-0" />
               <span>Controles de ingesta y Pautas SIC + Minutas</span>
             </button>
           </div>
